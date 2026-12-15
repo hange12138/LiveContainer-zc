@@ -60,7 +60,7 @@ struct NCSourcesView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+            .modifier(NCBarAlwaysVisible())
             .searchable(text: $query, prompt: Text("nc.sources.search".loc))
             .onAppear {
                 refreshInstalled()
@@ -528,5 +528,18 @@ struct NCSourceAppIcon: View {
                 Image(systemName: "square.stack.3d.up")
                     .foregroundStyle(.white.opacity(0.85))
             )
+    }
+}
+
+/// Forces the navigation bar's material background to stay visible. The
+/// explicit visibility API is iOS 18; on iOS 17 the toolbar background
+/// modifier alone gives the standard inline glass bar.
+private struct NCBarAlwaysVisible: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        } else {
+            content
+        }
     }
 }
