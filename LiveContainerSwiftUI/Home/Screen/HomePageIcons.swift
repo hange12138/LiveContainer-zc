@@ -105,7 +105,9 @@ struct HomePageIcons: View {
                 }
             }
 
-            if coordinator.isInstalling {
+            // An update draws its pie over the app's existing icon (and the
+            // dock copy), so only a genuinely new install takes a free slot.
+            if coordinator.isInstalling && !isUpdatingInstalledApp {
                 HomeInstallingIcon(
                     metrics: metrics,
                     download: coordinator.downloadHelper
@@ -122,6 +124,13 @@ struct HomePageIcons: View {
             return nil
         }
         return model.apps[key]
+    }
+
+    /// Whether the active install replaces an app already on the Home Screen.
+    /// Its pie is drawn on that icon, so no extra installing slot is added.
+    private var isUpdatingInstalledApp: Bool {
+        guard let bundleID = coordinator.activeSourceBundleID else { return false }
+        return model.apps.values.contains { $0.bundleIdentifier == bundleID }
     }
 
     /// The center of a frame on the page the slot is on, in this layer's

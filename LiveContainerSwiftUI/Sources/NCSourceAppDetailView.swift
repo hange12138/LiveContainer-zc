@@ -177,6 +177,9 @@ struct NCSourceAppDetailView: View {
         }
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
+        // The Sources root hides the system bar for its custom glass header;
+        // the pushed detail page keeps the standard bar and back button.
+        .toolbar(.visible, for: .navigationBar)
     }
 
     // MARK: Header

@@ -82,7 +82,11 @@ struct LCTweakFolderView : View {
         List {
             Section {
                 ForEach(tweakItems, id:\.self) { tweakItem in
-                    HStack {
+                    HStack(spacing: 8) {
+                        if tweakItem.isTweak || tweakItem.isFramework {
+                            NCTweakSignatureMark(fileURL: tweakItem.fileUrl,
+                                                 isFramework: tweakItem.isFramework)
+                        }
                         Group {
                             if tweakItem.isFolder && !tweakItem.isFramework {
                                 // hidden link so the row navigates without the toggle triggering it
@@ -113,10 +117,6 @@ struct LCTweakFolderView : View {
                             }
                         }
                         .opacity(tweakItem.isEnabled ? 1 : 0.4)
-                        if tweakItem.isTweak || tweakItem.isFramework {
-                            NCTweakSignatureMark(fileURL: tweakItem.fileUrl,
-                                                 isFramework: tweakItem.isFramework)
-                        }
                         if tweakItem.displayName != "TweakLoader.dylib" {
                             Toggle("", isOn: Binding(
                                 get: { tweakItem.isEnabled },

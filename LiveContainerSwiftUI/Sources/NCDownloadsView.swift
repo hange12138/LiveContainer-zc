@@ -17,6 +17,7 @@ struct NCDownloadsView: View {
     @State private var packages: [NCDownloadedPackage] = []
     @State private var installingID: String?
     @State private var pendingDelete: NCDownloadedPackage?
+    @State private var sourceStore = NCSourceStore.shared
 
     var body: some View {
         NavigationStack {
@@ -64,6 +65,8 @@ struct NCDownloadsView: View {
 
     private func row(_ package: NCDownloadedPackage) -> some View {
         HStack(spacing: 12) {
+            NCSourceAppIcon(url: sourceIconURL(for: package), size: 46)
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(package.appName)
                     .font(.subheadline.weight(.semibold))
@@ -103,6 +106,7 @@ struct NCDownloadsView: View {
             } label: {
                 Label("lc.common.delete".loc, systemImage: "trash")
             }
+            .tint(.red)
         }
     }
 
@@ -118,5 +122,12 @@ struct NCDownloadsView: View {
 
     private func reload() {
         packages = NCDownloadedPackages.load()
+    }
+
+    /// The source catalogue icon for a saved package, matched by bundle id;
+    /// nil lets the icon view draw its generic package placeholder.
+    private func sourceIconURL(for package: NCDownloadedPackage) -> URL? {
+        guard let bundleID = package.bundleID else { return nil }
+        return sourceStore.allApps.first { $0.app.bundleIdentifier == bundleID }?.app.iconURL
     }
 }

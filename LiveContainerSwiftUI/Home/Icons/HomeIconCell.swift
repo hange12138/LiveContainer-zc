@@ -40,8 +40,18 @@ struct HomeIconCell: View {
     var contentScale = 1.0
 
     @Environment(HomeScreenModel.self) private var model
+    @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
+
+    /// True while this very app is the one being updated from Sources: the
+    /// install pie draws over its existing icon instead of a new placeholder.
+    private var isUpdatingHere: Bool {
+        guard let app,
+              installCoordinator.isInstalling,
+              let activeID = installCoordinator.activeSourceBundleID else { return false }
+        return app.bundleIdentifier == activeID
+    }
 
     var body: some View {
         // An empty place holds a page's gap: it draws nothing, and nothing
@@ -76,6 +86,13 @@ struct HomeIconCell: View {
             // not only what's drawn there: a folder's glass between its small
             // icons, or an app icon's clear corners.
             .contentShape(.rect)
+            .overlay(alignment: .top) {
+                if isUpdatingHere {
+                    HomeIconUpdateProgress(metrics: metrics,
+                                           download: installCoordinator.downloadHelper)
+                        .frame(width: metrics.iconSize, height: metrics.iconSize)
+                }
+            }
         }
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(title)
@@ -242,6 +259,15 @@ struct HomeIconCell: View {
     }
 
     private func open() {
+        // Tapping an icon that is updating toggles pause via its overlay;
+        // a tap on its label must not launch the half-replaced app.
+        if isUpdatingHere {
+            let download = installCoordinator.downloadHelper
+            if download.isDownloading {
+                if download.isPaused { download.resumeDownload() } else { download.pauseDownload() }
+            }
+            return
+        }
         if isRecent {
             model.openRecent(item)
         } else {
@@ -268,5 +294,57 @@ private struct HomeIconMenuDrag: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The iOS-style download/install pie drawn over the existing icon of an app
+/// being updated. Tapping during download pauses/resumes; a long press offers
+/// cancellation. Signing/installing cannot be interrupted.
+struct HomeIconUpdateProgress: View {
+    let metrics: HomeMetrics
+    @ObservedObject var download: DownloadHelper
+
+    @Environment(AppLaunchCoordinator.self) private var coordinator
+    @State private var askCancel = false
+
+    private var progress: Double {
+        download.isDownloading ? Double(download.downloadProgress) : Double(coordinator.installProgress)
+    }
+
+    var body: some View {
+        ZStack {
+            HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
+
+            if download.isDownloading {
+                Image(systemName: download.isPaused ? "play.fill" : "pause.fill")
+                    .font(.system(size: metrics.iconSize * 0.2, weight: .heavy))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .shadow(radius: 2)
+            } else {
+                ProgressView().controlSize(.small).tint(.white)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard download.isDownloading else { return }
+            if download.isPaused { download.resumeDownload() } else { download.pauseDownload() }
+        }
+        .onLongPressGesture(minimumDuration: 0.5) {
+            guard download.isDownloading else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            askCancel = true
+        }
+        .confirmationDialog(
+            "nc.install.cancelTitle".loc,
+            isPresented: $askCancel,
+            titleVisibility: .visible
+        ) {
+            Button("nc.install.cancelDownload".loc, role: .destructive) {
+                coordinator.cancelActiveDownload()
+            }
+            Button("lc.common.cancel".loc, role: .cancel) {}
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
     }
 }

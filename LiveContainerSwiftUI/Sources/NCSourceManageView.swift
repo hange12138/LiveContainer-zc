@@ -34,6 +34,7 @@ struct NCSourceManageView: View {
                                     } label: {
                                         Label("lc.sources.removeSource".loc, systemImage: "trash")
                                     }
+                                    .tint(.red)
                                 }
                         }
                     }
