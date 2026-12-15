@@ -520,72 +520,160 @@ final class CZFHostKeepAlive {
         }
     }
 
-    /// 游客侧 CZFKeepAlive.dylib 的部署。构建产物以 base64 文本形式
-    /// 放在 App 包里（散装 dylib 会被装机重签改坏加载命令——FMK 时代
-    /// 的教训），这里解码后写进两个 Tweaks 文件夹并签名；关开关时
-    /// 移除，游客就不再加载它。
-    static func syncGuestModule(enabled: Bool) {
-        let folders = [LCPath.tweakPath, LCPath.lcGroupTweakPath]
-        let fm = FileManager.default
-        if !enabled {
-            for folder in folders {
-                let dest = folder.appendingPathComponent("CZFKeepAlive.dylib")
-                let existed = fm.fileExists(atPath: dest.path)
-                try? fm.removeItem(at: dest)
-                CZFKeepAliveLog.event("LC", "deploy-remove", ["folder": folder.lastPathComponent, "existed": "\(existed)"])
-            }
+    /// 游客侧模块的文件名与已签内容摘要键。
+    private static let moduleFileName = "CZFKeepAlive.dylib"
+    private static let signedDigestKey = "CZFKeepAliveSignedDigest"
+
+    /// 游客会加载全局模块的两个 Tweaks 目录。
+    private static var tweakFolders: [URL] {
+        [LCPath.tweakPath, LCPath.lcGroupTweakPath]
+    }
+
+    /// 启动时尽早执行：先把 Tweaks 目录里“没有有效签名”的旧模块清掉
+    /// （上一版会先落盘再异步签名，签名完成前游客启动注入就会报
+    /// missing code signature），再在开关开启时异步补一份签好名的。
+    static func launchMaintenance() {
+        let enabled = UserDefaults.standard.object(forKey: "LCKeepAliveEnabled") as? Bool ?? true
+        guard enabled else {
+            removeGuestModules(reason: "disabled")
             return
         }
+        let fm = FileManager.default
+        var needsDeploy = false
+        for folder in tweakFolders {
+            let dest = folder.appendingPathComponent(moduleFileName)
+            guard fm.fileExists(atPath: dest.path) else {
+                needsDeploy = true
+                continue
+            }
+            if isModuleSigned(dest) {
+                CZFKeepAliveLog.event("LC", "launch-check", ["folder": folder.lastPathComponent, "signed": "true"])
+            } else {
+                try? fm.removeItem(at: dest)
+                CZFKeepAliveLog.event("LC", "launch-check", ["folder": folder.lastPathComponent, "signed": "false-removed"])
+                needsDeploy = true
+            }
+        }
+        if needsDeploy {
+            Task { await deploySignedGuestModule() }
+        }
+    }
+
+    /// 设置开关切换时的入口：开 -> 先签后放；关 -> 立即移除。
+    static func syncGuestModule(enabled: Bool) {
+        if enabled {
+            Task { await deploySignedGuestModule() }
+        } else {
+            removeGuestModules(reason: "disabled")
+        }
+    }
+
+    /// 从所有 Tweaks 目录移除游客模块。
+    static func removeGuestModules(reason: String) {
+        let fm = FileManager.default
+        for folder in tweakFolders {
+            let dest = folder.appendingPathComponent(moduleFileName)
+            let existed = fm.fileExists(atPath: dest.path)
+            try? fm.removeItem(at: dest)
+            CZFKeepAliveLog.event("LC", "deploy-remove", [
+                "folder": folder.lastPathComponent,
+                "existed": "\(existed)",
+                "reason": reason
+            ])
+        }
+    }
+
+    private static func isModuleSigned(_ url: URL) -> Bool {
+        checkCodeSignature((url.path as NSString).utf8String)
+    }
+
+    /// 解码模块 -> 在只含它的临时目录里签名 -> 验签通过后原子拷入活动
+    /// Tweaks 目录。任何一步不满足，活动目录里都不会出现未签名的
+    /// CZFKeepAlive.dylib，游客启动也就不会因注入它而失败。
+    private static func deploySignedGuestModule() async {
+        let defaults = UserDefaults.standard
+        let fm = FileManager.default
+
+        // 没有可用于签 Tweaks 的证书密码时，signTweaks 会直接跳过，
+        // 放出去必然是未签名文件，因此干脆不部署。
+        guard LCSharedUtils.certificatePassword() != nil else {
+            removeGuestModules(reason: "no-signing-identity")
+            CZFKeepAliveLog.event("LC", "deploy-skip", ["reason": "no-certificate-password"])
+            return
+        }
+
         guard let b64URL = Bundle.main.url(forResource: "CZFKeepAlive.dylib", withExtension: "b64"),
               let b64Data = try? Data(contentsOf: b64URL),
               let data = Data(base64Encoded: b64Data, options: .ignoreUnknownCharacters) else {
             CZFKeepAliveLog.event("LC", "deploy-failed", ["reason": "resource-missing-or-undecodable"])
             return
         }
-        // 签名纪律：dylib 内容变了才重签；另存一份已签摘要在标准
-        // defaults 里（重装 LC 会清掉），摘要对不上时也重签一次——
-        // 覆盖“重装后字节没变但签名身份变了”的情况，常态启动不重签。
-        // 两个文件夹的签名在一个 Task 里串行做：LCUtils 的签名机
-        // 器不是并发安全的（上一版每文件夹一个 Task 并发签，是启动
-        // 闪退的嫌疑之一）。
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let alreadySigned = UserDefaults.standard.string(forKey: "CZFKeepAliveSignedDigest") == digest
-        CZFKeepAliveLog.event("LC", "deploy", ["bytes": "\(data.count)", "alreadySigned": "\(alreadySigned)"])
-        var foldersToSign: [URL] = []
-        for folder in folders {
-            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let dest = folder.appendingPathComponent("CZFKeepAlive.dylib")
-            let existing = try? Data(contentsOf: dest)
-            var updated = false
-            if existing != data {
-                // 先写临时文件再换位，写失败时旧文件原样保留。
-                let tmp = dest.appendingPathExtension("tmp")
-                try? fm.removeItem(at: tmp)
-                if (try? data.write(to: tmp)) != nil {
-                    try? fm.removeItem(at: dest)
-                    try? fm.moveItem(at: tmp, to: dest)
-                    updated = true
-                }
-            }
-            CZFKeepAliveLog.event("LC", "deployed", ["folder": folder.lastPathComponent, "updated": "\(updated)"])
-            if updated || !alreadySigned {
-                foldersToSign.append(folder)
-            } else {
-                CZFKeepAliveLog.event("LC", "sign-tweaks", ["folder": folder.lastPathComponent, "skipped": "unchanged"])
-            }
+
+        // 两个目录里都已是同一二进制的有效签名副本，且摘要记录一致：
+        // 常态启动不重复签名、不挪动文件。
+        let allInPlace = tweakFolders.allSatisfy { folder in
+            let dest = folder.appendingPathComponent(moduleFileName)
+            return fm.fileExists(atPath: dest.path) && isModuleSigned(dest)
         }
-        guard !foldersToSign.isEmpty else { return }
-        Task {
-            for folder in foldersToSign {
+        if allInPlace, defaults.string(forKey: signedDigestKey) == digest {
+            CZFKeepAliveLog.event("LC", "deploy-skip", ["reason": "already-signed"])
+            return
+        }
+
+        let staging = fm.temporaryDirectory
+            .appendingPathComponent("CZFKeepAliveSigning-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staging) }
+
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            let staged = staging.appendingPathComponent(moduleFileName)
+            try data.write(to: staged, options: [.atomic])
+
+            // 串行签名：签名机器不是并发安全的。
+            try await LCUtils.signTweaks(tweakFolderUrl: staging, force: true)
+
+            guard isModuleSigned(staged) else {
+                CZFKeepAliveLog.event("LC", "sign-tweaks", [
+                    "done": "false",
+                    "error": "signature-invalid-after-sign"
+                ])
+                return
+            }
+
+            for folder in tweakFolders {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                let dest = folder.appendingPathComponent(moduleFileName)
+                let tmp = folder.appendingPathComponent(".\(moduleFileName).tmp-\(UUID().uuidString)")
+                try? fm.removeItem(at: tmp)
                 do {
-                    try await LCUtils.signTweaks(tweakFolderUrl: folder, force: true)
-                    CZFKeepAliveLog.event("LC", "sign-tweaks", ["folder": folder.lastPathComponent, "done": "true"])
+                    try fm.copyItem(at: staged, to: tmp)
+                    // 换位前再验一次拷贝，绝不让坏文件进活动目录。
+                    guard isModuleSigned(tmp) else {
+                        try? fm.removeItem(at: tmp)
+                        CZFKeepAliveLog.event("LC", "deploy-abort", [
+                            "folder": folder.lastPathComponent,
+                            "reason": "copy-unsigned"
+                        ])
+                        continue
+                    }
+                    try? fm.removeItem(at: dest)
+                    try fm.moveItem(at: tmp, to: dest)
+                    CZFKeepAliveLog.event("LC", "deployed", [
+                        "folder": folder.lastPathComponent,
+                        "signed": "true"
+                    ])
                 } catch {
-                    CZFKeepAliveLog.event("LC", "sign-tweaks", ["folder": folder.lastPathComponent, "done": "false", "error": error.localizedDescription])
-                    return
+                    try? fm.removeItem(at: tmp)
+                    CZFKeepAliveLog.event("LC", "deploy-failed", [
+                        "folder": folder.lastPathComponent,
+                        "error": error.localizedDescription
+                    ])
                 }
             }
-            UserDefaults.standard.set(digest, forKey: "CZFKeepAliveSignedDigest")
+            defaults.set(digest, forKey: signedDigestKey)
+        } catch {
+            CZFKeepAliveLog.event("LC", "deploy-failed", ["error": error.localizedDescription])
         }
     }
 }
