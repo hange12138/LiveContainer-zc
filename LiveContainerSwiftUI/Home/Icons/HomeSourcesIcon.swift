@@ -30,8 +30,11 @@ struct HomeSourcesIcon: View {
                     if updateMonitor.badgeCount > 0 {
                         HomeSourcesCountBadge(count: updateMonitor.badgeCount,
                                               iconSize: metrics.iconSize)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
+                .animation(.spring(response: 0.32, dampingFraction: 0.72),
+                           value: updateMonitor.badgeCount)
                 .onAppear { NCSourceUpdateMonitor.shared.refresh() }
             if showsLabel {
                 HomeIconLabel(title: "nc.sources.title".loc)
@@ -45,19 +48,21 @@ struct HomeSourcesCountBadge: View {
     let count: Int
     let iconSize: Double
 
-    private var diameter: Double { max(iconSize * 0.46, 18) }
+    // Compact iOS-style badge: roughly a third of the icon, never the large
+    // 0.46 capsule the earlier build used.
+    private var diameter: Double { max(iconSize * 0.32, 15) }
 
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: diameter * 0.62, weight: .semibold, design: .rounded))
+            .font(.system(size: diameter * 0.60, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.horizontal, diameter * 0.28)
+            .padding(.horizontal, diameter * 0.22)
             .frame(minWidth: diameter, minHeight: diameter)
             .background(Color.red, in: Capsule(style: .continuous))
             .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.5))
-            .offset(x: iconSize * 0.10, y: -iconSize * 0.10)
+            .offset(x: iconSize * 0.05, y: -iconSize * 0.05)
             .accessibilityLabel("lc.sources.segment.updatesWithCount".localizeWithFormat(Int64(count)))
     }
 }

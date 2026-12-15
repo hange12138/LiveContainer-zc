@@ -18,7 +18,6 @@ struct NCSourceActionButton: View {
     var isBusy: Bool
     var hasUpdate: Bool
     var isInstalled: Bool
-    var wide: Bool = false
     let onGet: () -> Void
     let onUpdate: () -> Void
     let onOpen: () -> Void
@@ -27,7 +26,8 @@ struct NCSourceActionButton: View {
 
     var body: some View {
         if isBusy {
-            progressRing
+            NCSourceProgressRing(download: coordinator.downloadHelper,
+                                 installProgress: Double(coordinator.installProgress))
         } else if hasUpdate {
             capsule(title: "lc.sources.action.update".loc, prominent: true, action: onUpdate)
         } else if isInstalled {
@@ -42,8 +42,7 @@ struct NCSourceActionButton: View {
             Text(title)
                 .font(.subheadline.weight(.bold))
                 .lineLimit(1)
-                .padding(.horizontal, wide ? 0 : 20)
-                .frame(maxWidth: wide ? .infinity : nil)
+                .padding(.horizontal, 20)
                 .frame(height: 38)
                 .background(
                     Capsule().fill(
@@ -54,15 +53,22 @@ struct NCSourceActionButton: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    private var progressRing: some View {
-        let download = coordinator.downloadHelper
-        let downloading = download.isDownloading
-        let progress = downloading
-            ? Double(download.downloadProgress)
-            : Double(coordinator.installProgress)
+/// The circular download/install indicator. It observes the DownloadHelper
+/// directly (the coordinator holds it outside observation), so pause state
+/// and byte progress redraw while the Sources page stays on screen.
+struct NCSourceProgressRing: View {
+    @ObservedObject var download: DownloadHelper
+    let installProgress: Double
 
-        return Button {
+    private var downloading: Bool { download.isDownloading }
+    private var progress: Double {
+        downloading ? Double(download.downloadProgress) : installProgress
+    }
+
+    var body: some View {
+        Button {
             // Only a live download pauses; unpacking/signing runs to the end.
             guard downloading else { return }
             if download.isPaused {

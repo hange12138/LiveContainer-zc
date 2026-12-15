@@ -39,6 +39,11 @@ final class AppLaunchCoordinator {
     var isInstalling = false
     /// How far unpacking and signing the current IPA has come, from 0 to 1.
     var installProgress: Float = 0
+    /// The source-app bundle identifier the current install was started for,
+    /// when it came from the Sources page. Lets a Sources row still show its
+    /// progress ring after the page is rebuilt on return from the Home Screen;
+    /// nil for installs started elsewhere (links, Files, browser).
+    var activeSourceBundleID: String?
     @ObservationIgnored private var installObserver: NSKeyValueObservation?
 
     /// The choices `installReplacePrompt` offers while it is open.

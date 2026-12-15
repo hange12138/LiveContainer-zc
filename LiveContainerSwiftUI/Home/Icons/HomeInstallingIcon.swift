@@ -80,7 +80,7 @@ struct HomeInstallingIcon: View {
 
     private var title: String {
         if download.isDownloading {
-            return download.isPaused ? "nc.downloads.paused".loc : "lc.common.loading".loc
+            return download.isPaused ? "nc.downloads.paused".loc : "nc.home.downloading".loc
         }
         return "zc.home.installing".loc
     }

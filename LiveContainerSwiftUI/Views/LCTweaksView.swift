@@ -24,6 +24,36 @@ struct LCTweakItem : Hashable {
     static let disabledSuffix = ".disabled"
 }
 
+/// Leading/trailing seal for a signable Tweaks row, ported from LC #46:
+/// green when the dylib/framework executable has a usable signature, red
+/// otherwise. Folders and data files show nothing.
+struct NCTweakSignatureMark: View {
+    let fileURL: URL
+    let isFramework: Bool
+
+    private var signed: Bool {
+        let executableURL: URL
+        if isFramework, let bundle = Bundle(url: fileURL), let executable = bundle.executableURL {
+            executableURL = executable
+        } else {
+            executableURL = fileURL
+        }
+        return checkCodeSignature((executableURL.path as NSString).utf8String)
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: signed ? "checkmark.seal.fill" : "xmark.seal.fill")
+                .font(.system(size: 15))
+            Text(signed ? "lc.tweakView.signed".loc : "lc.tweakView.unsigned".loc)
+                .font(.caption2.weight(.semibold))
+                .fixedSize()
+        }
+        .foregroundStyle(signed ? Color.green : Color.red)
+        .accessibilityLabel(signed ? "lc.tweakView.signed".loc : "lc.tweakView.unsigned".loc)
+    }
+}
+
 struct LCTweakFolderView : View {
     @State var baseUrl : URL
     @State private var tweakItems : [LCTweakItem] = []
@@ -83,6 +113,10 @@ struct LCTweakFolderView : View {
                             }
                         }
                         .opacity(tweakItem.isEnabled ? 1 : 0.4)
+                        if tweakItem.isTweak || tweakItem.isFramework {
+                            NCTweakSignatureMark(fileURL: tweakItem.fileUrl,
+                                                 isFramework: tweakItem.isFramework)
+                        }
                         if tweakItem.displayName != "TweakLoader.dylib" {
                             Toggle("", isOn: Binding(
                                 get: { tweakItem.isEnabled },

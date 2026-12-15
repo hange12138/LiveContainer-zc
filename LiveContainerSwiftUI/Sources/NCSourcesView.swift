@@ -31,7 +31,6 @@ struct NCSourcesView: View {
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
 
     /// Bundle ids currently downloading/installing, so the card button spins.
-    @State private var busyIDs = Set<String>()
     /// bundle id -> installed version, recomputed on appear / after install.
     @State private var installedVersions: [String: String] = [:]
 
@@ -55,12 +54,22 @@ struct NCSourcesView: View {
                 }
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("nc.sources.title".loc)
-            .navigationBarTitleDisplayMode(.large)
+            // The title lives in a leading toolbar item so it stays on the
+            // same row as the refresh/download/manage buttons, while the bar
+            // keeps the translucent glass material as content scrolls under.
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .searchable(text: $query, prompt: Text("nc.sources.search".loc))
             .onAppear {
                 refreshInstalled()
                 NCSourceUpdateMonitor.shared.refresh()
+                NCSourceUpdateMonitor.shared.markAllSeen()
+            }
+            .onChange(of: updates.updates) { _, _ in
+                // Updates that arrive while the page is open have been seen.
+                NCSourceUpdateMonitor.shared.markAllSeen()
             }
             .navigationDestination(isPresented: Binding(
                 get: { detailApp != nil },
@@ -71,7 +80,7 @@ struct NCSourcesView: View {
                     NCSourceAppDetailView(
                         app: detailApp,
                         install: { version in install(detailApp, version: version) },
-                        isBusy: busyIDs.contains(bundleID),
+                        isBusy: isInstalling(bundleID),
                         hasUpdate: updates.updates.contains { $0.id == bundleID },
                         isInstalled: installedVersions[bundleID] != nil,
                         onUpdate: {
@@ -84,6 +93,11 @@ struct NCSourcesView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("nc.sources.title".loc)
+                        .font(.title2.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         refresh()
@@ -324,9 +338,11 @@ struct NCSourcesView: View {
     @ViewBuilder
     private func cardAction(for app: AltStoreSourceApp) -> some View {
         let bundleID = app.bundleIdentifier
+        // Fixed-width trailing slot: swapping the capsule for the 36pt ring
+        // never shifts the row's text or the control's trailing edge.
         NCSourceActionButton(
             bundleID: bundleID,
-            isBusy: busyIDs.contains(bundleID),
+            isBusy: isInstalling(bundleID),
             hasUpdate: updates.updates.contains { $0.id == bundleID },
             isInstalled: installedVersions[bundleID] != nil,
             onGet: { install(app) },
@@ -337,6 +353,7 @@ struct NCSourcesView: View {
             },
             onOpen: { openApp(bundleID) }
         )
+        .frame(width: 80, alignment: .trailing)
     }
 
     // MARK: - Updates
@@ -372,13 +389,14 @@ struct NCSourcesView: View {
 
             NCSourceActionButton(
                 bundleID: item.id,
-                isBusy: busyIDs.contains(item.id),
+                isBusy: isInstalling(item.id),
                 hasUpdate: true,
                 isInstalled: true,
                 onGet: {},
                 onUpdate: { updateApp(item) },
                 onOpen: { openApp(item.id) }
             )
+            .frame(width: 80, alignment: .trailing)
         }
         .padding(14)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
@@ -419,32 +437,45 @@ struct NCSourcesView: View {
         installedVersions = versions
     }
 
-    private func install(_ app: AltStoreSourceApp, version requested: AltStoreSourceAppVersion? = nil) {
-        guard let version = requested ?? app.latestVersion ?? app.versions.first else { return }
-        let address = version.downloadURL.absoluteString
-        busyIDs.insert(app.bundleIdentifier)
+    /// Whether the row for `bundleID` is the one currently installing. The
+    /// active id lives on the global coordinator, not in page state, so
+    /// leaving for the Home Screen and coming back keeps the ring.
+    private func isInstalling(_ bundleID: String) -> Bool {
+        coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
+    }
+
+    private func runSourceInstall(bundleID: String, _ work: @escaping () async -> Void) {
+        // Installs are serial; don't let a second row overwrite the active id.
+        guard !coordinator.isInstalling else { return }
+        coordinator.activeSourceBundleID = bundleID
         // Stay here: the row's ring follows the download and install, the same
-        // progress the Home Screen's pie will show when you go back.
+        // progress the Home Screen's pie shows when you go back.
         Task {
-            await coordinator.install(fromAddress: address, showsDownloadCard: false)
-            busyIDs.remove(app.bundleIdentifier)
+            await work()
+            if coordinator.activeSourceBundleID == bundleID {
+                coordinator.activeSourceBundleID = nil
+            }
             refreshInstalled()
             NCSourceUpdateMonitor.shared.refresh()
         }
     }
 
+    private func install(_ app: AltStoreSourceApp, version requested: AltStoreSourceAppVersion? = nil) {
+        guard let version = requested ?? app.latestVersion ?? app.versions.first else { return }
+        let address = version.downloadURL.absoluteString
+        runSourceInstall(bundleID: app.bundleIdentifier) {
+            await coordinator.install(fromAddress: address, showsDownloadCard: false)
+        }
+    }
+
     private func updateApp(_ item: NCSourceUpdate) {
         guard let address = item.downloadURL?.absoluteString else { return }
-        busyIDs.insert(item.id)
-        Task {
+        runSourceInstall(bundleID: item.id) {
             await coordinator.install(
                 fromAddress: address,
                 showsDownloadCard: false,
                 policy: .sourceUpdate(bundleIdentifier: item.id)
             )
-            busyIDs.remove(item.id)
-            refreshInstalled()
-            NCSourceUpdateMonitor.shared.refresh()
         }
     }
 

@@ -210,13 +210,12 @@ struct NCSourceAppDetailView: View {
 
                 Spacer(minLength: 8)
 
-                VStack(spacing: 8) {
+                VStack(alignment: .trailing, spacing: 8) {
                     NCSourceActionButton(
                         bundleID: app.bundleIdentifier,
                         isBusy: isBusy,
                         hasUpdate: hasUpdate,
                         isInstalled: isInstalled,
-                        wide: true,
                         onGet: {
                             if let latest = app.latestVersion ?? app.versions.first {
                                 install(latest)
@@ -225,7 +224,6 @@ struct NCSourceAppDetailView: View {
                         onUpdate: onUpdate,
                         onOpen: onOpen
                     )
-                    .frame(width: 132)
 
                     if let latest = app.latestVersion ?? app.versions.first {
                         Button {

@@ -36,12 +36,29 @@ final class NCSourceUpdateMonitor {
     /// Updatable apps, in source order. Recomputed by ``refresh()``.
     private(set) var updates: [NCSourceUpdate] = []
 
-    /// The number shown on the Sources icon.
-    var badgeCount: Int { updates.count }
+    /// The latest version the user has already seen for each bundle id.
+    /// Persisted so opening Sources clears the Home badge until a genuinely
+    /// newer version appears (or an update is installed and leaves the list).
+    private var seenVersions: [String: String] {
+        didSet {
+            UserDefaults.standard.set(seenVersions, forKey: Self.seenKey)
+        }
+    }
+
+    private static let seenKey = "NCSourceSeenUpdateVersions"
+
+    /// The number shown on the Sources icon: updates whose latest version has
+    /// not been viewed yet.
+    var badgeCount: Int {
+        updates.reduce(into: 0) { count, update in
+            if seenVersions[update.id] != update.latestVersion { count += 1 }
+        }
+    }
 
     private var cancellables = Set<AnyCancellable>()
 
     private init() {
+        seenVersions = UserDefaults.standard.dictionary(forKey: Self.seenKey) as? [String: String] ?? [:]
         // The installed list loads asynchronously after launch and changes on
         // every replace/removal; recompute whenever it does, so the badge is
         // right without waiting for a Sources-page visit.
@@ -91,5 +108,17 @@ final class NCSourceUpdateMonitor {
         }
 
         updates = result
+    }
+
+    /// Marks every currently listed update as viewed, clearing the badge.
+    /// Called when the Sources page appears; a later version change makes the
+    /// count rise again.
+    func markAllSeen() {
+        var seen = seenVersions
+        for update in updates {
+            seen[update.id] = update.latestVersion
+        }
+        guard seen != seenVersions else { return }
+        seenVersions = seen
     }
 }
