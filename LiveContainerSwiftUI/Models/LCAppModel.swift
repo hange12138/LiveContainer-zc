@@ -39,6 +39,21 @@ class LCAppModel: ObservableObject, Hashable {
             appInfo.classicMode = uiClassicMode
         }
     }
+    @Published var uiHelperProcessesSupport: Bool {
+        didSet {
+            appInfo.helperProcessesSupport = uiHelperProcessesSupport
+        }
+    }
+    @Published var uiStatusBarFix : Bool {
+        didSet {
+            appInfo.statusBarFix = uiStatusBarFix
+            // If this app is frontmost in multitask right now, its host
+            // status-bar override follows the new value immediately.
+            if #available(iOS 16.0, *) {
+                MultitaskDockManager.shared.updateStatusBarFix()
+            }
+        }
+    }
     @Published var uiIsHidden : Bool
     @Published var uiIsLocked : Bool
     @Published var uiIsShared : Bool
@@ -71,6 +86,11 @@ class LCAppModel: ObservableObject, Hashable {
     @Published var uiFixLocalNotification : Bool {
         didSet {
             appInfo.fixLocalNotification = uiFixLocalNotification
+        }
+    }
+    @Published var uiFixBackgroundTaskIdentifiers : Bool {
+        didSet {
+            appInfo.fixBackgroundTaskIdentifiers = uiFixBackgroundTaskIdentifiers
         }
     }
     
@@ -186,6 +206,8 @@ class LCAppModel: ObservableObject, Hashable {
         
         self.uiIsJITNeeded = appInfo.isJITNeeded
         self.uiClassicMode = appInfo.classicMode
+        self.uiHelperProcessesSupport = appInfo.helperProcessesSupport
+        self.uiStatusBarFix = appInfo.statusBarFix
         self.uiIsHidden = appInfo.isHidden
         self.uiIsLocked = appInfo.isLocked
         self.uiIsShared = appInfo.isShared
@@ -199,6 +221,7 @@ class LCAppModel: ObservableObject, Hashable {
         self.uiUseLCBundleId = appInfo.doUseLCBundleId
         self.uiFixFilePickerNew = appInfo.fixFilePickerNew
         self.uiFixLocalNotification = appInfo.fixLocalNotification
+        self.uiFixBackgroundTaskIdentifiers = appInfo.fixBackgroundTaskIdentifiers
         self.uiHideLiveContainer = appInfo.hideLiveContainer
         self.uiShowsHomeButton = !appInfo.hideHomeButton
         self.uiDontInjectTweakLoader = appInfo.dontInjectTweakLoader

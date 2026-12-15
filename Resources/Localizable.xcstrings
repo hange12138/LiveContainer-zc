@@ -40757,6 +40757,98 @@
           }
         }
       }
+    },
+    "lc.appSettings.helperProcessesSupport": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Helper Process Support"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用应用辅助进程"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟用 App 輔助處理程序"
+          }
+        }
+      }
+    },
+    "lc.appSettings.statusBarFix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status Bar Fix"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状态栏修复"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "狀態欄修復"
+          }
+        }
+      }
+    },
+    "lc.appSettings.statusBarFixDesc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In multitask, hide the status bar while this app is in front with its window maximized, so the status bar cannot cover the app's top controls."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任务中此 App 处于前台且窗口最大化时，隐藏状态栏，避免顶部按钮被状态栏盖住。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任務中此 App 處於前台且視窗最大化時，隱藏狀態欄，避免頂部按鈕被狀態欄蓋住。"
+          }
+        }
+      }
+    },
+    "lc.appSettings.fixBackgroundTaskIdentifiers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix Background Processing Tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复后台处理任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修復后台處理任務"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

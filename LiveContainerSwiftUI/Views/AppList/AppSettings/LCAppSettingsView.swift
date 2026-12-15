@@ -321,6 +321,11 @@ struct LCAppSettingsView: View {
                 Toggle(isOn: $model.uiFixLocalNotification) {
                     Text("lc.appSettings.fixLocalNotification".loc)
                 }
+                if #available(iOS 26.0, *) {
+                    Toggle(isOn: $model.uiFixBackgroundTaskIdentifiers) {
+                        Text("lc.appSettings.fixBackgroundTaskIdentifiers".loc)
+                    }
+                }
                 Toggle(isOn: $model.uiUseLCBundleId) {
                     Text("lc.appSettings.useLCBundleId".loc)
                 }
@@ -369,6 +374,16 @@ struct LCAppSettingsView: View {
                     }
                 } footer: {
                     Text("lc.appSettings.classicModeDesc".loc)
+                }
+            }
+
+            if #available(iOS 16.0, *) {
+                Section {
+                    Toggle(isOn: $model.uiStatusBarFix) {
+                        Text("lc.appSettings.statusBarFix".loc)
+                    }
+                } footer: {
+                    Text("lc.appSettings.statusBarFixDesc".loc)
                 }
             }
             
