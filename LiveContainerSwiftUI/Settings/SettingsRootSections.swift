@@ -11,6 +11,13 @@ import SwiftUI
 /// tweaks, signing and advanced) are filled in from the LiveContainer side.
 /// Each row opens a page of its own; Add App is a menu of ways to add an app.
 struct SettingsRootSections: View {
+    // multiLCStatus == 2 means this process is an LC2/LC3 secondary container.
+    // Source catalogs, package downloads and new installs belong to the
+    // primary LiveContainer, matching LiveContainer's own gating.
+    @ObservedObject private var model = DataManager.shared.model
+
+    private var isSecondaryContainer: Bool { model.multiLCStatus == 2 }
+
     var body: some View {
         Section {
             SettingsPageLink(page: .zeus) {
@@ -37,7 +44,19 @@ struct SettingsRootSections: View {
                 SettingsRow(page: .apps)
             }
 
-            SettingsAddAppRow()
+            // Secondary containers cannot claim new installs; adding an app
+            // is a primary-container action.
+            if !isSecondaryContainer {
+                SettingsAddAppRow()
+            }
+        }
+
+        if !isSecondaryContainer {
+            Section {
+                SettingsPageLink(page: .sourceManagement) {
+                    SettingsRow(page: .sourceManagement)
+                }
+            }
         }
 
         Section {

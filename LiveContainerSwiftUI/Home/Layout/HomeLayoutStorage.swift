@@ -57,14 +57,29 @@ enum HomeLayoutStorage {
         guard let data = saved else {
             return nil
         }
-        if let layout = try? JSONDecoder().decode(HomeLayout.self, from: data) {
-            return layout
+        if var layout = try? JSONDecoder().decode(HomeLayout.self, from: data) {
+            return sanitizedForThisCopy(layout)
         }
         // The backup, when the saved layout can't be read.
-        guard let backup = defaults.data(forKey: backupKey) else {
+        guard let backup = defaults.data(forKey: backupKey),
+              var layout = try? JSONDecoder().decode(HomeLayout.self, from: backup) else {
             return nil
         }
-        return try? JSONDecoder().decode(HomeLayout.self, from: backup)
+        return sanitizedForThisCopy(layout)
+    }
+
+    /// LC2/LC3 are app containers and don't carry the Sources Home Screen
+    /// icon: drop it from a layout inherited from the primary copy. The next
+    /// save persists the filtered layout.
+    private static func sanitizedForThisCopy(_ layout: HomeLayout) -> HomeLayout {
+        guard isSecondCopy else { return layout }
+        var layout = layout
+        layout.dock.removeAll { $0 == .sources }
+        for pageIndex in layout.pages.indices {
+            layout.pages[pageIndex].removeAll { $0 == .sources }
+        }
+        layout.removeEmptyPages()
+        return layout
     }
 
     /// Saves the layout. The apps' order is also written as LiveContainer's

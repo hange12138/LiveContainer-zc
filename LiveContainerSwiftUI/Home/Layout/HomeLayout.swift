@@ -444,7 +444,13 @@ struct HomeLayout: Codable, Equatable, Sendable {
         // A folder left holding one icon, as after an app inside it is gone,
         // isn't a folder any more.
         dissolveSingleIconFolders()
-        for systemItem in [HomeItem.settings, .sources] where !placed.contains(systemItem) {
+        // LC2/LC3 are app containers only: the Sources page and its desktop
+        // icon belong to the primary container.
+        let isSecondaryContainer = DataManager.shared.model.multiLCStatus == 2
+        let defaultSystemItems: [HomeItem] = isSecondaryContainer
+            ? [.settings]
+            : [.settings, .sources]
+        for systemItem in defaultSystemItems where !placed.contains(systemItem) {
             if dock.count < Self.dockCapacity {
                 dock.append(systemItem)
             } else {

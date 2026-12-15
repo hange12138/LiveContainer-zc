@@ -25,6 +25,8 @@ enum SettingsPage: Hashable {
     case apps
     /// Settings > Advanced.
     case advanced
+    /// Settings > Source Management (downloads / saved packages).
+    case sourceManagement
     /// An app's settings, by its Home Screen key, which search opens straight
     /// from the app's name, as the Settings app's search does.
     case app(String)

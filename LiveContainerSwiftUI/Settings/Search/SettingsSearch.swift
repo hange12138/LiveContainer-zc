@@ -36,7 +36,11 @@ enum SettingsSearch {
     /// Everything search can find.
     @MainActor
     private static func items(apps: [LCAppModel]) -> [SettingsSearchItem] {
-        let pages: [SettingsPage] = [.zeus, .general, .appearance, .wallpaper, .apps, .advanced]
+        var pages: [SettingsPage] = [.zeus, .general, .appearance, .wallpaper, .apps, .advanced]
+        // Source management is a primary-container page.
+        if DataManager.shared.model.multiLCStatus != 2 {
+            pages.insert(.sourceManagement, at: pages.count - 1)
+        }
         var items = pages.map { page in
             SettingsSearchItem(id: "page.\(page.title)", title: page.title, location: nil, page: page)
         }
@@ -102,6 +106,11 @@ enum SettingsSearch {
                 "lc.settings.FrameIcon",
                 "lc.settings.jitlessDiagnose",
                 "zc.settings.developer",
+            ]
+        case .sourceManagement:
+            [
+                "lc.settings.enableDownloadsPage",
+                "lc.settings.savePackages",
             ]
         case .app:
             []

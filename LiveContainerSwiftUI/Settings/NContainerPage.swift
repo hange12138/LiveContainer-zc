@@ -21,10 +21,9 @@ struct NContainerPage: View {
             }
             .listRowBackground(Color.clear)
 
-            if let attention = connection.attention {
-                ZeusNoticeSection(attention: attention)
-            }
-
+            // The Zeus "re-sign in Zeus / open Zeus" pitch is intentionally
+            // absent: this page manages NContainer's own certificate. Current
+            // certificate status and errors still show in the section below.
             if connection.hasCertificate {
                 ZeusCertificateSection()
             }
@@ -38,14 +37,18 @@ struct NContainerPage: View {
                 ZeusCertificateActions()
             }
 
-            Section {
-                NavigationLink {
-                    LCJITLessDiagnoseView()
-                } label: {
-                    Label("lc.settings.jitlessDiagnose".loc, systemImage: "stethoscope")
+            // JIT-less signing/diagnostics are a primary-container concern;
+            // a secondary copy only reports that it is one.
+            if !connection.isSecondary {
+                Section {
+                    NavigationLink {
+                        LCJITLessDiagnoseView()
+                    } label: {
+                        Label("lc.settings.jitlessDiagnose".loc, systemImage: "stethoscope")
+                    }
+                } header: {
+                    Text("nc.settings.diagnostics".loc)
                 }
-            } header: {
-                Text("nc.settings.diagnostics".loc)
             }
         }
         .listSectionSpacing(.compact)

@@ -228,9 +228,31 @@ final class AppLaunchCoordinator {
                 return
             }
             try await installIpaFile(destinationURL, policy: policy)
+            // Source-management preference: keep the downloaded IPA after a
+            // successful install, before the temporary download folder goes.
+            if UserDefaults.standard.bool(forKey: "LCSaveDownloadedPackages") {
+                Self.retainDownloadedPackage(at: destinationURL, sourceURL: installUrl)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Copies a successfully installed downloaded IPA into Documents/
+    /// SavedPackages so the person can keep or reinstall it. Best-effort: a
+    /// copy failure never fails the install that already succeeded.
+    private static func retainDownloadedPackage(at ipaURL: URL, sourceURL: URL) {
+        let fileManager = FileManager.default
+        guard let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let directory = documents.appendingPathComponent("SavedPackages", isDirectory: true)
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let forbidden = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        var stem = sourceURL.deletingPathExtension().lastPathComponent
+            .components(separatedBy: forbidden).joined(separator: "_")
+        if stem.isEmpty || stem == "." { stem = "App" }
+        let destination = directory.appendingPathComponent("\(stem)-\(Int(Date().timeIntervalSince1970)).ipa")
+        try? fileManager.copyItem(at: ipaURL, to: destination)
     }
 
     /// What the folder each download goes in is named, before its UUID.

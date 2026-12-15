@@ -31,6 +31,9 @@ struct SettingsPageView: View {
         case .advanced:
             AdvancedSettingsView()
                 .settingsPageMargins()
+        case .sourceManagement:
+            NCSourceManagementView()
+                .settingsPageMargins()
         case .app(let key):
             // Apps, should the app have gone since search found it.
             if let app = sharedModel.apps.first(where: { $0.homeKey == key }) {

@@ -26,6 +26,10 @@ struct ZeusCertificateActions: View {
             if connection.source != .zeus && connection.isBundled {
                 ZeusRestoreCertificateButton()
             }
+
+            // Import from an installed AltStore/SideStore, below the manual
+            // .p12 entry. It renders nothing when neither store is present.
+            NCStoreCertificateButton()
         } footer: {
             Text(footer)
         }
