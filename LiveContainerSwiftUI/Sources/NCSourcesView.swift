@@ -484,8 +484,7 @@ struct NCSourcesView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 70)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 30)
     }
 

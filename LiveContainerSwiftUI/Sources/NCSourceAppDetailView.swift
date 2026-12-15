@@ -23,9 +23,36 @@ struct NCSourceAppDetailView: View {
     var onUpdate: () -> Void = {}
     var onOpen: () -> Void = {}
 
+    @Environment(AppLaunchCoordinator.self) private var coordinator
+    @State private var updateMonitor = NCSourceUpdateMonitor.shared
+    /// Live installed version for this app. The destination view can be kept
+    /// alive with the `isInstalled` value it was pushed with, so it re-reads
+    /// the app list itself after an install instead of staying on "Get".
+    @State private var installedVersion: String?
+
     @State private var copiedLatest = false
     @State private var copiedVersionID: UUID?
     @State private var notesExpanded = false
+
+    private var bundleID: String { app.bundleIdentifier }
+
+    private var isBusyLive: Bool {
+        coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
+    }
+
+    private var hasUpdateLive: Bool {
+        updateMonitor.updates.contains { $0.id == bundleID }
+    }
+
+    private var isInstalledLive: Bool {
+        installedVersion != nil || isInstalled
+    }
+
+    private func refreshInstalled() {
+        installedVersion = DataManager.shared.model.apps
+            .first { $0.bundleIdentifier == bundleID }?
+            .version
+    }
 
     /// Versions to list. A source with release channels shows its stable track
     /// unless beta updates are on, matching the source model's channels;
@@ -180,6 +207,24 @@ struct NCSourceAppDetailView: View {
         // The Sources root hides the system bar for its custom glass header;
         // the pushed detail page keeps the standard bar and back button.
         .toolbar(.visible, for: .navigationBar)
+        .onAppear {
+            refreshInstalled()
+            NCSourceUpdateMonitor.shared.refresh()
+        }
+        .onReceive(DataManager.shared.model.$apps) { _ in
+            refreshInstalled()
+        }
+        .onChange(of: coordinator.isInstalling) { _, installing in
+            guard !installing else { return }
+            // The model swap can land just after the busy flag clears.
+            refreshInstalled()
+            NCSourceUpdateMonitor.shared.refresh()
+            Task {
+                try? await Task.sleep(for: .milliseconds(700))
+                refreshInstalled()
+                NCSourceUpdateMonitor.shared.refresh()
+            }
+        }
     }
 
     // MARK: Header
@@ -216,9 +261,9 @@ struct NCSourceAppDetailView: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     NCSourceActionButton(
                         bundleID: app.bundleIdentifier,
-                        isBusy: isBusy,
-                        hasUpdate: hasUpdate,
-                        isInstalled: isInstalled,
+                        isBusy: isBusyLive,
+                        hasUpdate: hasUpdateLive,
+                        isInstalled: isInstalledLive,
                         onGet: {
                             if let latest = app.latestVersion ?? app.versions.first {
                                 install(latest)
