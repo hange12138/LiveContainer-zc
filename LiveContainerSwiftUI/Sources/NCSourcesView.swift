@@ -445,8 +445,10 @@ struct NCSourcesView: View {
     }
 
     private func runSourceInstall(bundleID: String, _ work: @escaping () async -> Void) {
-        // Installs are serial; don't let a second row overwrite the active id.
-        guard !coordinator.isInstalling else { return }
+        // Set synchronously so a quick second tap can't start a parallel
+        // install before the coordinator flips its own busy flag, and don't
+        // overwrite the row already running.
+        guard coordinator.activeSourceBundleID == nil, !coordinator.isInstalling else { return }
         coordinator.activeSourceBundleID = bundleID
         // Stay here: the row's ring follows the download and install, the same
         // progress the Home Screen's pie shows when you go back.
