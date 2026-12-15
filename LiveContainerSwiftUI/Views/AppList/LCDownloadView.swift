@@ -12,6 +12,8 @@ public final class DownloadHelper : ObservableObject {
     @Published var downloadedSize : Int64 = 0
     @Published var totalSize : Int64 = 0
     @Published var isDownloading = false
+    /// The active download is paused (its task is suspended, not cancelled).
+    @Published var isPaused = false
     @Published var cancelled = false
     /// Whether the modal download card may show for the current download.
     /// The Home Screen draws its own progress pie, so installs that return
@@ -34,7 +36,8 @@ public final class DownloadHelper : ObservableObject {
             downloadProgress = 0.0
             downloadedSize = 0
             totalSize = 0
-            
+            isPaused = false
+
             isDownloading = true
         }
         
@@ -93,10 +96,29 @@ public final class DownloadHelper : ObservableObject {
         }
         cancelled = true
         continuation = nil
+        isPaused = false
         downloadTask?.cancel()
         session?.invalidateAndCancel()
         session = nil
         isDownloading = false
+    }
+
+    /// Pauses the running download in place. The waiter in download(url:to:)
+    /// stays suspended; resuming continues the same task. Only a live
+    /// foreground download can pause — signing/installing has no pause.
+    func pauseDownload() {
+        guard isDownloading, !isPaused, let task = downloadTask else { return }
+        task.suspend()
+        isPaused = true
+    }
+
+    func resumeDownload() {
+        guard isPaused, let task = downloadTask else {
+            isPaused = false
+            return
+        }
+        task.resume()
+        isPaused = false
     }
 }
 

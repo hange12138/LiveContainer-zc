@@ -106,6 +106,24 @@ final class AppLaunchCoordinator {
         }
     }
 
+    /// Cancels the download currently running (the Home pie's long-press
+    /// Delete and the source page's cancel). Only the download phase is
+    /// cancellable; unpacking/signing already underway runs to its end.
+    func cancelActiveDownload() {
+        guard downloadHelper.isDownloading else { return }
+        downloadHelper.cancel()
+    }
+
+    /// Opens the installed copy whose source bundle id matches, the way a
+    /// source row's Open button does. Locked/hidden apps go through the same
+    /// checks as a Home-screen tap.
+    func openInstalledApp(bundleIdentifier: String) async {
+        let model = sharedModel.apps.first { $0.bundleIdentifier == bundleIdentifier }
+            ?? sharedModel.hiddenApps.first { $0.bundleIdentifier == bundleIdentifier }
+        guard let model else { return }
+        await launchAppWithBundleId(bundleId: model.appInfo.relativeBundlePath, container: nil)
+    }
+
     /// Installs an IPA the person picked in Files once no other install runs,
     /// then deletes the copy the file importer made of it, however the install
     /// ended.

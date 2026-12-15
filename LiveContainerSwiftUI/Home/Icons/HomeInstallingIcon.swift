@@ -2,12 +2,17 @@
 //  HomeInstallingIcon.swift
 //  LiveContainerSwiftUI
 //
+//  The icon that holds a new app's place while it downloads and installs, as
+//  iOS shows one: a dimmed tile with the progress pie, named "Loading…" while
+//  the IPA downloads and "Installing…" while it is unpacked and signed.
+//
+//  While downloading, tapping the pie pauses/resumes (the same DownloadHelper
+//  the source page's ring uses), and pressing and holding asks whether to
+//  cancel the download and remove the placeholder.
+//
 
 import SwiftUI
 
-/// The icon that holds a new app's place while it downloads and installs, as
-/// iOS shows one: a dimmed tile with the progress pie, named "Loading…" while
-/// the IPA downloads and "Installing…" while it is unpacked and signed.
 struct HomeInstallingIcon: View {
     /// Where things go on this screen, for the icon's size.
     let metrics: HomeMetrics
@@ -16,6 +21,8 @@ struct HomeInstallingIcon: View {
 
     @Environment(AppLaunchCoordinator.self) private var coordinator
 
+    @State private var askCancel = false
+
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
             RoundedRectangle(cornerRadius: metrics.iconCornerRadius)
@@ -23,6 +30,40 @@ struct HomeInstallingIcon: View {
                 .frame(width: metrics.iconSize, height: metrics.iconSize)
                 .overlay {
                     HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
+                }
+                .overlay {
+                    if download.isDownloading {
+                        Image(systemName: download.isPaused ? "play.fill" : "pause.fill")
+                            .font(.system(size: metrics.iconSize * 0.2, weight: .heavy))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .shadow(radius: 2)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: metrics.iconCornerRadius))
+                .onTapGesture {
+                    guard download.isDownloading else { return }
+                    if download.isPaused {
+                        download.resumeDownload()
+                    } else {
+                        download.pauseDownload()
+                    }
+                }
+                .onLongPressGesture(minimumDuration: 0.5) {
+                    // Only a download can be abandoned; signing/installing
+                    // already underway runs to its end.
+                    guard download.isDownloading else { return }
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    askCancel = true
+                }
+                .confirmationDialog(
+                    "nc.install.cancelTitle".loc,
+                    isPresented: $askCancel,
+                    titleVisibility: .visible
+                ) {
+                    Button("nc.install.cancelDownload".loc, role: .destructive) {
+                        coordinator.cancelActiveDownload()
+                    }
+                    Button("lc.common.cancel".loc, role: .cancel) {}
                 }
             HomeIconLabel(title: title)
         }
@@ -37,6 +78,9 @@ struct HomeInstallingIcon: View {
     }
 
     private var title: String {
-        download.isDownloading ? "lc.common.loading".loc : "zc.home.installing".loc
+        if download.isDownloading {
+            return download.isPaused ? "nc.downloads.paused".loc : "lc.common.loading".loc
+        }
+        return "zc.home.installing".loc
     }
 }

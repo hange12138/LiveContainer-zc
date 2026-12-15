@@ -13,9 +13,15 @@ import UIKit
 
 struct NCSourceAppDetailView: View {
     let app: AltStoreSourceApp
-    /// Installs a chosen version. The source page collapses to the Home Screen
-    /// before this runs, so the pie carries the download and install.
+    /// Installs a chosen version (an older release row).
     let install: (AltStoreSourceAppVersion) -> Void
+    /// Shared action-control state for the header, kept in sync with the
+    /// source list: busy ring / update / open / get.
+    var isBusy: Bool = false
+    var hasUpdate: Bool = false
+    var isInstalled: Bool = false
+    var onUpdate: () -> Void = {}
+    var onOpen: () -> Void = {}
 
     @State private var copiedLatest = false
     @State private var copiedVersionID: UUID?
@@ -204,18 +210,24 @@ struct NCSourceAppDetailView: View {
 
                 Spacer(minLength: 8)
 
-                if let latest = app.latestVersion ?? app.versions.first {
-                    VStack(spacing: 8) {
-                        Button {
-                            install(latest)
-                        } label: {
-                            Text("nc.sources.install".loc)
-                                .font(.subheadline).bold()
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.borderedProminent)
+                VStack(spacing: 8) {
+                    NCSourceActionButton(
+                        bundleID: app.bundleIdentifier,
+                        isBusy: isBusy,
+                        hasUpdate: hasUpdate,
+                        isInstalled: isInstalled,
+                        wide: true,
+                        onGet: {
+                            if let latest = app.latestVersion ?? app.versions.first {
+                                install(latest)
+                            }
+                        },
+                        onUpdate: onUpdate,
+                        onOpen: onOpen
+                    )
+                    .frame(width: 132)
 
+                    if let latest = app.latestVersion ?? app.versions.first {
                         Button {
                             copy(latest.downloadURL.absoluteString)
                             copiedLatest = true

@@ -24,7 +24,6 @@ struct NCSourcesView: View {
     @State private var selectedSource: String?
     @State private var query = ""
 
-    @State private var isAdding = false
     @State private var isRefreshing = false
     @State private var showManage = false
     @State private var showDownloads = false
@@ -41,21 +40,23 @@ struct NCSourcesView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !updates.updates.isEmpty {
-                    segmentPicker
-                        .padding(.horizontal)
-                        .padding(.top, 8)
-                }
+                segmentPicker
+                    .padding(.horizontal)
+                    .padding(.top, 8)
 
-                if segment == .updates && !updates.updates.isEmpty {
-                    updatesList
+                if segment == .updates {
+                    if updates.updates.isEmpty {
+                        updatesEmpty
+                    } else {
+                        updatesList
+                    }
                 } else {
                     appsStorefront
                 }
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("nc.sources.title".loc)
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .searchable(text: $query, prompt: Text("nc.sources.search".loc))
             .onAppear {
                 refreshInstalled()
@@ -66,9 +67,20 @@ struct NCSourcesView: View {
                 set: { if !$0 { detailApp = nil } }
             )) {
                 if let detailApp {
-                    NCSourceAppDetailView(app: detailApp) { version in
-                        install(detailApp, version: version)
-                    }
+                    let bundleID = detailApp.bundleIdentifier
+                    NCSourceAppDetailView(
+                        app: detailApp,
+                        isBusy: busyIDs.contains(bundleID),
+                        hasUpdate: updates.updates.contains { $0.id == bundleID },
+                        isInstalled: installedVersions[bundleID] != nil,
+                        onGet: { version in install(detailApp, version: version) },
+                        onUpdate: {
+                            if let item = updates.updates.first(where: { $0.id == bundleID }) {
+                                updateApp(item)
+                            }
+                        },
+                        onOpen: { openApp(bundleID) }
+                    )
                 }
             }
             .toolbar {
@@ -94,23 +106,13 @@ struct NCSourcesView: View {
                     Button {
                         showManage = true
                     } label: {
-                        Image(systemName: "list.bullet")
+                        Image(systemName: "slider.horizontal.3")
                     }
                     .accessibilityLabel("nc.sources.manage".loc)
-
-                    Button {
-                        isAdding = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("lc.sources.addSource".loc)
                 }
             }
-            .sheet(isPresented: $isAdding) {
-                NCAddSourceSheet(store: store)
-            }
             .sheet(isPresented: $showManage) {
-                NCSourceManageSheet(store: store)
+                NCSourceManageView()
             }
             .sheet(isPresented: $showDownloads) {
                 NCDownloadsView()
@@ -123,7 +125,9 @@ struct NCSourcesView: View {
     private var segmentPicker: some View {
         Picker("nc.sources.title".loc, selection: $segment) {
             Text("nc.sources.segment.apps".loc).tag(Segment.apps)
-            Text("nc.sources.segment.updates".loc + " \(updates.updates.count)").tag(Segment.updates)
+            Text(updates.updates.isEmpty
+                 ? "nc.sources.segment.updates".loc
+                 : "nc.sources.segment.updates".loc + " \(updates.updates.count)").tag(Segment.updates)
         }
         .pickerStyle(.segmented)
     }
@@ -135,7 +139,7 @@ struct NCSourcesView: View {
                      selected: selectedSource == nil) {
                     selectedSource = nil
                 }
-                ForEach(store.entries) { entry in
+                ForEach(store.entries.filter(\.isEnabled)) { entry in
                     chip(title: entry.name,
                          iconURL: entry.source?.iconURL,
                          tint: entry.source?.tintColor,
@@ -215,7 +219,7 @@ struct NCSourcesView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button {
-                isAdding = true
+                showManage = true
             } label: {
                 Label("lc.sources.addSource".loc, systemImage: "plus")
             }
@@ -242,6 +246,7 @@ struct NCSourcesView: View {
     private var visibleGroups: [AppGroup] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return store.entries
+            .filter(\.isEnabled)
             .filter { selectedSource == nil || $0.address == selectedSource }
             .map { entry in
                 let apps = (entry.source?.apps ?? []).filter { app in
@@ -319,35 +324,19 @@ struct NCSourcesView: View {
     @ViewBuilder
     private func cardAction(for app: AltStoreSourceApp) -> some View {
         let bundleID = app.bundleIdentifier
-        if busyIDs.contains(bundleID) {
-            NCInstallProgressRing(download: coordinator.downloadHelper)
-                .frame(minWidth: 64, minHeight: 30)
-        } else if let update = updates.updates.first(where: { $0.id == bundleID }) {
-            Button {
-                updateApp(update)
-            } label: {
-                Text("lc.sources.action.update".loc)
-                    .font(.subheadline.weight(.semibold))
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        } else if installedVersions[bundleID] != nil {
-            Text("nc.sources.installed".loc)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Color.secondary.opacity(0.16)))
-        } else {
-            Button {
-                install(app)
-            } label: {
-                Text("lc.sources.action.get".loc)
-                    .font(.subheadline.weight(.bold))
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        }
+        NCSourceActionButton(
+            bundleID: bundleID,
+            isBusy: busyIDs.contains(bundleID),
+            hasUpdate: updates.updates.contains { $0.id == bundleID },
+            isInstalled: installedVersions[bundleID] != nil,
+            onGet: { install(app) },
+            onUpdate: {
+                if let item = updates.updates.first(where: { $0.id == bundleID }) {
+                    updateApp(item)
+                }
+            },
+            onOpen: { openApp(bundleID) }
+        )
     }
 
     // MARK: - Updates
@@ -381,19 +370,15 @@ struct NCSourcesView: View {
 
             Spacer(minLength: 8)
 
-            if busyIDs.contains(item.id) {
-                NCInstallProgressRing(download: coordinator.downloadHelper)
-                    .frame(minWidth: 64)
-            } else {
-                Button {
-                    updateApp(item)
-                } label: {
-                    Text("lc.sources.action.update".loc)
-                        .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
+            NCSourceActionButton(
+                bundleID: item.id,
+                isBusy: busyIDs.contains(item.id),
+                hasUpdate: true,
+                isInstalled: true,
+                onGet: {},
+                onUpdate: { updateApp(item) },
+                onOpen: { openApp(item.id) }
+            )
         }
         .padding(14)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
@@ -401,6 +386,27 @@ struct NCSourcesView: View {
         .padding(.horizontal)
         .contentShape(Rectangle())
         .onTapGesture { detailApp = item.app }
+    }
+
+    private var updatesEmpty: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 46))
+                .foregroundStyle(.secondary)
+            Text("nc.sources.updates.empty".loc)
+                .font(.headline)
+            Text("nc.sources.updates.emptyDesc".loc)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 70)
+        .padding(.horizontal, 30)
+    }
+
+    private func openApp(_ bundleID: String) {
+        Task { await coordinator.openInstalledApp(bundleIdentifier: bundleID) }
     }
 
     // MARK: - Actions
@@ -489,134 +495,5 @@ struct NCSourceAppIcon: View {
                 Image(systemName: "square.stack.3d.up")
                     .foregroundStyle(.white.opacity(0.85))
             )
-    }
-}
-
-/// Manage-sources sheet: the list of added catalogues with removal, and the
-/// add field in the toolbar.
-struct NCSourceManageSheet: View {
-    let store: NCSourceStore
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var isAdding = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if store.entries.isEmpty {
-                    Text("lc.sources.empty".loc)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(store.entries) { entry in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.name).lineLimit(1)
-                        Text(entry.address)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let error = entry.error, entry.source == nil {
-                            Text(error)
-                                .font(.caption2)
-                                .foregroundStyle(.red)
-                                .lineLimit(2)
-                        }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            store.remove(entry)
-                        } label: {
-                            Label("lc.sources.removeSource".loc, systemImage: "trash")
-                        }
-                    }
-                }
-            }
-            .navigationTitle("nc.sources.manage".loc)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("lc.common.done".loc) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        isAdding = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-            }
-            .sheet(isPresented: $isAdding) {
-                NCAddSourceSheet(store: store)
-            }
-        }
-    }
-}
-
-/// The add sheet: an address, and what went wrong when it didn't load. It
-/// stays open on failure so the address can be fixed instead of retyped.
-struct NCAddSourceSheet: View {
-    let store: NCSourceStore
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var error: String?
-    @State private var isAdding = false
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    TextField("https://example.com/source.json", text: $address)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .focused($isFocused)
-                        .onSubmit(add)
-                } header: {
-                    Text("nc.sources.addressTitle".loc)
-                } footer: {
-                    if let error {
-                        Text(error)
-                            .foregroundStyle(.red)
-                    }
-                }
-            }
-            .navigationTitle("lc.sources.addSource".loc)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("lc.common.cancel".loc) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        add()
-                    } label: {
-                        if isAdding {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("nc.sources.add".loc)
-                        }
-                    }
-                    .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isAdding)
-                }
-            }
-            .onAppear { isFocused = true }
-        }
-    }
-
-    private func add() {
-        guard !isAdding else { return }
-        isAdding = true
-        error = nil
-        Task {
-            do {
-                try await store.add(address: address)
-                dismiss()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            isAdding = false
-        }
     }
 }

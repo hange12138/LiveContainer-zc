@@ -66,7 +66,7 @@ final class NCSourceUpdateMonitor {
         var result: [NCSourceUpdate] = []
         var seen = Set<String>()
 
-        for entry in NCSourceStore.shared.entries {
+        for entry in NCSourceStore.shared.entries where entry.isEnabled {
             guard let source = entry.source else { continue }
             for app in source.apps {
                 let bundleID = app.bundleIdentifier

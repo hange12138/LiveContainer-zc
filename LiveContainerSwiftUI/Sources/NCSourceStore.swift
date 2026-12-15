@@ -26,6 +26,9 @@ final class NCSourceStore {
         var source: AltStoreSource?
         var error: String?
         var isLoading = false
+        /// Whether the source participates in the catalogue and updates.
+        /// Disabled sources stay in Manage but are skipped elsewhere.
+        var isEnabled = true
         /// When the copy held was fetched, for the page's "updated" line.
         var fetchedAt: Date?
 
@@ -40,6 +43,8 @@ final class NCSourceStore {
     private(set) var revision = 0
 
     private static let addressesKey = "NCSourceAddresses"
+    /// Addresses switched off in Manage Sources.
+    private static let disabledKey = "NCSourceDisabledAddresses"
     private static func cacheKey(_ address: String) -> String { "NCSourceCache-\(address)" }
 
     private var defaults: UserDefaults { LCUtils.appGroupUserDefault }
@@ -54,8 +59,10 @@ final class NCSourceStore {
     /// shows the catalogue at once and refreshes in the background.
     private func loadStored() {
         let addresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
+        let disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
         entries = addresses.map { address in
             var entry = Entry(address: address)
+            entry.isEnabled = !disabled.contains(address)
             if let data = defaults.data(forKey: Self.cacheKey(address)),
                let url = URL(string: address),
                let source = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
@@ -117,8 +124,20 @@ final class NCSourceStore {
         }
     }
 
+    func setEnabled(_ enabled: Bool, for address: String) {
+        update(address) { $0.isEnabled = enabled }
+        var disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
+        if enabled { disabled.remove(address) } else { disabled.insert(address) }
+        defaults.set(Array(disabled), forKey: Self.disabledKey)
+        revision += 1
+        NCSourceUpdateMonitor.shared.refresh()
+    }
+
     func remove(_ entry: Entry) {
         entries.removeAll { $0.address == entry.address }
+        var disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
+        disabled.remove(entry.address)
+        defaults.set(Array(disabled), forKey: Self.disabledKey)
         defaults.removeObject(forKey: Self.cacheKey(entry.address))
         defaults.removeObject(forKey: Self.cacheKey(entry.address) + "-at")
         storeAddresses()
@@ -130,7 +149,7 @@ final class NCSourceStore {
     /// held in place and only set the error, so the catalogue stays readable
     /// when a source is down.
     func refreshAll() async {
-        for entry in entries {
+        for entry in entries where entry.isEnabled {
             guard let url = entry.url else { continue }
             update(entry.address) { $0.isLoading = true }
             do {
@@ -156,7 +175,7 @@ final class NCSourceStore {
 
     /// Every app of every source, the catalogue the page lists.
     var allApps: [(source: Entry, app: AltStoreSourceApp)] {
-        entries.flatMap { entry in
+        entries.filter(\.isEnabled).flatMap { entry in
             (entry.source?.apps ?? []).map { (entry, $0) }
         }
     }
