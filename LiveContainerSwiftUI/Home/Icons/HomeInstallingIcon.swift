@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct HomeInstallingIcon: View {
     /// Where things go on this screen, for the icon's size.
