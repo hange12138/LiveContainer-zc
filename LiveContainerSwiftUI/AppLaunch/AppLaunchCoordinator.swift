@@ -98,11 +98,11 @@ final class AppLaunchCoordinator {
 
     /// Installs from a link the person typed: an `itms-services://` link
     /// through its manifest, anything else as the IPA's own address.
-    func install(fromAddress address: String, showsDownloadCard: Bool = true) async {
+    func install(fromAddress address: String, showsDownloadCard: Bool = true, policy: AppInstallPolicy = .ask) async {
         if let url = URL(string: address), url.scheme?.lowercased() == "itms-services" {
-            await installFromPlist(urlStr: address, showsDownloadCard: showsDownloadCard)
+            await installFromPlist(urlStr: address, showsDownloadCard: showsDownloadCard, policy: policy)
         } else {
-            await installFromUrl(urlStr: address, showsDownloadCard: showsDownloadCard)
+            await installFromUrl(urlStr: address, showsDownloadCard: showsDownloadCard, policy: policy)
         }
     }
 
@@ -124,7 +124,7 @@ final class AppLaunchCoordinator {
     /// Installs the app an `itms-services://` link or a manifest URL points at:
     /// reads the manifest, then installs its software package. Both have to be
     /// web addresses.
-    func installFromPlist(urlStr: String, showsDownloadCard: Bool = true) async {
+    func installFromPlist(urlStr: String, showsDownloadCard: Bool = true, policy: AppInstallPolicy = .ask) async {
         if isInstalling {
             errorMessage = "zc.install.busy".loc
             return
@@ -166,7 +166,7 @@ final class AppLaunchCoordinator {
                 errorMessage = "lc.appList.plistNoIpaError".loc
                 return
             }
-            await installFromUrl(urlStr: ipaUrlStr, showsDownloadCard: showsDownloadCard)
+            await installFromUrl(urlStr: ipaUrlStr, showsDownloadCard: showsDownloadCard, policy: policy)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -175,11 +175,11 @@ final class AppLaunchCoordinator {
     /// Installs the IPA at a web address, downloading it first, or at a file
     /// URL, such as an IPA opened with zContainer or shared to it. Any other
     /// scheme is turned away.
-    func installFromUrl(urlStr: String, showsDownloadCard: Bool = true) async {
+    func installFromUrl(urlStr: String, showsDownloadCard: Bool = true, policy: AppInstallPolicy = .ask) async {
         guard let installUrl = claimInstall(urlStr: urlStr) else {
             return
         }
-        await install(claimed: installUrl, showsDownloadCard: showsDownloadCard)
+        await install(claimed: installUrl, showsDownloadCard: showsDownloadCard, policy: policy)
     }
 
     /// Marks an install from `urlStr` as running and returns its URL, or says
@@ -206,11 +206,11 @@ final class AppLaunchCoordinator {
 
     /// Installs from a URL `claimInstall(urlStr:)` claimed, and ends the
     /// claim however the install ends.
-    private func install(claimed installUrl: URL, showsDownloadCard: Bool = true) async {
+    private func install(claimed installUrl: URL, showsDownloadCard: Bool = true, policy: AppInstallPolicy = .ask) async {
         defer { isInstalling = false }
 
         if installUrl.isFileURL {
-            await installLocalIpa(installUrl)
+            await installLocalIpa(installUrl, policy: policy)
             return
         }
 
@@ -227,7 +227,7 @@ final class AppLaunchCoordinator {
             if downloadHelper.cancelled {
                 return
             }
-            try await installIpaFile(destinationURL)
+            try await installIpaFile(destinationURL, policy: policy)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -463,6 +463,11 @@ final class AppLaunchCoordinator {
                 throw AppInstallError.bundleMismatch(expected: expected, found: bundleIdentifier)
             }
             choice = try await updateTarget(for: newAppInfo, bundleIdentifier: bundleIdentifier, folderStem: folderStem, replacesFolder: replacesFolder)
+        case let .sourceUpdate(expected):
+            guard bundleIdentifier == expected else {
+                throw AppInstallError.bundleMismatch(expected: expected, found: bundleIdentifier)
+            }
+            choice = try sourceUpdateTarget(bundleIdentifier: bundleIdentifier, folderStem: folderStem)
         }
         guard let choice else {
             return .cancelled
@@ -593,6 +598,29 @@ final class AppLaunchCoordinator {
             return nil
         }
         return choice
+    }
+
+    /// The replace target for a source update the person already confirmed by
+    /// tapping Update: the first visible installed copy of the same bundle id,
+    /// replaced in place with no install-type or downgrade question. When no
+    /// visible copy exists (a hidden app, or the list had not loaded yet), the
+    /// IPA installs as a new folder rather than touching a copy we cannot
+    /// safely attribute.
+    private func sourceUpdateTarget(bundleIdentifier: String, folderStem: String) throws -> AppReplaceOption {
+        if let target = sharedModel.apps.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
+            try checkNotRunning(target)
+            return AppReplaceOption(
+                isReplace: true,
+                nameOfFolderToInstall: target.appInfo.relativeBundlePath,
+                appToReplace: target
+            )
+        }
+
+        let folderName = "\(folderStem).app"
+        let finalName = FileManager.default.fileExists(
+            atPath: LCPath.bundlePath.appending(path: folderName).path
+        ) ? Self.uniqueFolderName(for: folderStem) : folderName
+        return AppReplaceOption(isReplace: false, nameOfFolderToInstall: finalName)
     }
 
     /// Shows the replace question with these choices and waits for the answer,

@@ -15,6 +15,9 @@ struct HomeSourcesIcon: View {
     /// Marks the icon as the place Sources zooms out of.
     let zoomSource: HomeZoomSource
 
+    /// Newer versions waiting in the sources, shown as the red count badge.
+    @State private var updateMonitor = NCSourceUpdateMonitor.shared
+
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
             HomeSourcesArtwork(size: metrics.iconSize, cornerRadius: metrics.iconCornerRadius)
@@ -23,10 +26,39 @@ struct HomeSourcesIcon: View {
                 .clipShape(.rect(cornerRadius: metrics.iconCornerRadius))
                 .modifier(HomeIconPointerLift(cornerRadius: metrics.iconCornerRadius))
                 .modifier(zoomSource)
+                .overlay(alignment: .topTrailing) {
+                    if updateMonitor.badgeCount > 0 {
+                        HomeSourcesCountBadge(count: updateMonitor.badgeCount,
+                                              iconSize: metrics.iconSize)
+                    }
+                }
+                .onAppear { NCSourceUpdateMonitor.shared.refresh() }
             if showsLabel {
                 HomeIconLabel(title: "nc.sources.title".loc)
             }
         }
+    }
+}
+
+/// The iOS-style red update count on the Sources icon's top-trailing corner.
+struct HomeSourcesCountBadge: View {
+    let count: Int
+    let iconSize: Double
+
+    private var diameter: Double { max(iconSize * 0.46, 18) }
+
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: diameter * 0.62, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, diameter * 0.28)
+            .frame(minWidth: diameter, minHeight: diameter)
+            .background(Color.red, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.5))
+            .offset(x: iconSize * 0.10, y: -iconSize * 0.10)
+            .accessibilityLabel("lc.sources.segment.updatesWithCount".localizeWithFormat(Int64(count)))
     }
 }
 

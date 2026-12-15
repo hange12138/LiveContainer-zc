@@ -58,6 +58,7 @@ final class HomeRouter {
         self.onboarding = onboarding
         coordinator.onAppsChanged = { [sharedModel] in
             ZeusGroup.writeManifest(from: sharedModel)
+            NCSourceUpdateMonitor.shared.refresh()
         }
     }
 

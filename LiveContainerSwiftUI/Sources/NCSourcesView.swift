@@ -12,18 +12,25 @@ import SwiftUI
 struct NCSourcesView: View {
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @Environment(HomeScreenModel.self) private var homeModel
-    @State private var store = NCSourceStore()
+    @State private var store = NCSourceStore.shared
+    @State private var updates = NCSourceUpdateMonitor.shared
     @State private var isAdding = false
     @State private var isRefreshing = false
     @State private var removing: NCSourceStore.Entry?
     /// The app whose install was asked for, so its button can say so.
     @State private var installingAppID: UUID?
+    /// Bundle ids currently being updated, so their row shows progress.
+    @State private var updatingIDs = Set<String>()
     /// The app whose detail page is pushed.
     @State private var detailApp: AltStoreSourceApp?
 
     var body: some View {
         NavigationStack {
         List {
+            if !updates.updates.isEmpty {
+                updatesSection
+            }
+
             if store.entries.isEmpty {
                 emptySection
             }
@@ -33,6 +40,7 @@ struct NCSourcesView: View {
             }
         }
         .listSectionSpacing(.compact)
+        .onAppear { NCSourceUpdateMonitor.shared.refresh() }
         .navigationDestination(isPresented: Binding(
             get: { detailApp != nil },
             set: { if !$0 { detailApp = nil } }
@@ -109,6 +117,57 @@ struct NCSourcesView: View {
             .padding(.vertical, 12)
         }
         .listRowBackground(Color.clear)
+    }
+
+    // MARK: Updates
+
+    /// Installed apps a source has a newer version of. Update replaces the
+    /// same copy in place with no question; the download and install progress
+    /// is the Home Screen fan, because the page collapses home first.
+    private var updatesSection: some View {
+        Section {
+            ForEach(updates.updates) { item in
+                HStack(spacing: 12) {
+                    NCSourceAppIcon(url: item.app.iconURL, tint: item.app.tintColor)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.app.name).lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(item.installedVersion)
+                            Image(systemName: "arrow.right")
+                            Text(item.latestVersion)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        update(item)
+                    } label: {
+                        if updatingIDs.contains(item.id) {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("lc.sources.action.update".loc)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!updatingIDs.isEmpty)
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            HStack {
+                Text("lc.sources.segment.updates".loc)
+                Spacer()
+                Text("\(updates.updates.count)")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+            }
+        }
     }
 
     private func section(for entry: NCSourceStore.Entry) -> some View {
@@ -240,12 +299,32 @@ struct NCSourcesView: View {
         }
     }
 
+    /// Starts an in-place update: collapse to the Home Screen so its install
+    /// fan carries the download and signing, then replace the matching copy
+    /// without an install-type prompt. The icon stays in its slot and shows
+    /// the new version once signing finishes.
+    private func update(_ item: NCSourceUpdate) {
+        guard let address = item.downloadURL?.absoluteString else { return }
+        updatingIDs.insert(item.id)
+        homeModel.goHome()
+        Task {
+            await coordinator.install(
+                fromAddress: address,
+                showsDownloadCard: false,
+                policy: .sourceUpdate(bundleIdentifier: item.id)
+            )
+            updatingIDs.remove(item.id)
+            NCSourceUpdateMonitor.shared.refresh()
+        }
+    }
+
     private func refresh() {
         guard !isRefreshing else { return }
         isRefreshing = true
         Task {
             await store.refreshAll()
             isRefreshing = false
+            NCSourceUpdateMonitor.shared.refresh()
         }
     }
 }

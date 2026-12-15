@@ -18,4 +18,11 @@ enum AppInstallPolicy: Equatable, Sendable {
     /// other is turned away. `replacesFolder` is the folder of the copy to
     /// replace, when Zeus knows it.
     case fromZeus(bundleIdentifier: String, replacesFolder: String?)
+
+    /// An update started from a source's Updates list. The tap on Update is
+    /// itself the confirmation, so the installed copy with the same bundle id
+    /// is replaced in place without the install-type question or a second
+    /// prompt; when no copy is present the IPA installs as new. An IPA whose
+    /// bundle id differs from the one the update was asked for is turned away.
+    case sourceUpdate(bundleIdentifier: String)
 }

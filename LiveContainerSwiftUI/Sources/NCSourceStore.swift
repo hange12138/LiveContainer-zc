@@ -16,6 +16,10 @@ import SwiftUI
 @MainActor
 @Observable
 final class NCSourceStore {
+    /// The single catalogue the Sources page and the Home Screen badge read,
+    /// so adding/refreshing in one place updates the other.
+    static let shared = NCSourceStore()
+
     /// One source, by the address it was added with.
     struct Entry: Identifiable {
         let address: String
@@ -100,6 +104,7 @@ final class NCSourceStore {
             defaults.set(data, forKey: Self.cacheKey(normalized))
             defaults.set(Date(), forKey: Self.cacheKey(normalized) + "-at")
             revision += 1
+            NCSourceUpdateMonitor.shared.refresh()
         } catch {
             update(normalized) { entry in
                 entry.error = error.localizedDescription
@@ -118,6 +123,7 @@ final class NCSourceStore {
         defaults.removeObject(forKey: Self.cacheKey(entry.address) + "-at")
         storeAddresses()
         revision += 1
+        NCSourceUpdateMonitor.shared.refresh()
     }
 
     /// Fetches every source again, one after another. Failures leave the copy
@@ -145,6 +151,7 @@ final class NCSourceStore {
             }
         }
         revision += 1
+        NCSourceUpdateMonitor.shared.refresh()
     }
 
     /// Every app of every source, the catalogue the page lists.
