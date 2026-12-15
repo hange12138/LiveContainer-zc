@@ -38,26 +38,59 @@ struct NCSourcesView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if segment == .updates {
-                    if updates.updates.isEmpty {
-                        updatesEmpty
+            VStack(spacing: 0) {
+                segmentPicker
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+
+                Group {
+                    if segment == .updates {
+                        if updates.updates.isEmpty {
+                            updatesEmpty
+                        } else {
+                            updatesList
+                        }
                     } else {
-                        updatesList
+                        appsStorefront
                     }
-                } else {
-                    appsStorefront
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            // A single pinned glass header: title and action buttons share a
-            // row (the system large title dropped to its own line and the
-            // leading toolbar title could be covered on iPad window scenes),
-            // and content scrolls under the material like Settings.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                topBar
+            // Native chrome, matching Settings: large title, the search field
+            // in the bottom bar on iOS 26, and liquid-glass toolbar buttons.
+            .navigationTitle("nc.sources.title".loc)
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $query, prompt: Text("nc.sources.search".loc))
+            .settingsBottomSearch()
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        refresh()
+                    } label: {
+                        if isRefreshing { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "arrow.clockwise") }
+                    }
+                    .disabled(store.entries.isEmpty || isRefreshing)
+                    .accessibilityLabel("lc.sources.refreshAll".loc)
+
+                    if downloadsPageEnabled {
+                        Button {
+                            showDownloads = true
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                        }
+                        .accessibilityLabel("nc.downloads.title".loc)
+                    }
+
+                    Button {
+                        showManage = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("nc.sources.manage".loc)
+                }
             }
-            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 refreshInstalled()
                 NCSourceUpdateMonitor.shared.refresh()
@@ -94,109 +127,6 @@ struct NCSourcesView: View {
             .sheet(isPresented: $showDownloads) {
                 NCDownloadsView()
             }
-        }
-    }
-
-    // MARK: - Pinned glass header
-
-    private var topBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Text("nc.sources.title".loc)
-                    .font(.title2.weight(.bold))
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-
-                Spacer(minLength: 8)
-
-                headerButton("arrow.clockwise",
-                            disabled: store.entries.isEmpty || isRefreshing,
-                            label: "lc.sources.refreshAll".loc) {
-                    refresh()
-                } content: {
-                    if isRefreshing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-
-                if downloadsPageEnabled {
-                    headerButton("arrow.down.circle",
-                                label: "nc.downloads.title".loc) {
-                        showDownloads = true
-                    }
-                }
-
-                headerButton("slider.horizontal.3",
-                            label: "nc.sources.manage".loc) {
-                    showManage = true
-                }
-            }
-
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextField("nc.sources.search".loc, text: $query)
-                    .font(.subheadline)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 36)
-            .background(Color(uiColor: .tertiarySystemFill),
-                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-            segmentPicker
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 0.5)
-        }
-    }
-
-    private func headerButton<Label: View>(
-        _ icon: String,
-        disabled: Bool = false,
-        label: String,
-        action: @escaping () -> Void,
-        @ViewBuilder content: () -> Label
-    ) -> some View {
-        Button(action: action) {
-            content()
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .background(Color.primary.opacity(0.08),
-                            in: Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-        .accessibilityLabel(label)
-    }
-
-    private func headerButton(_ icon: String,
-                              disabled: Bool = false,
-                              label: String,
-                              action: @escaping () -> Void) -> some View {
-        headerButton(icon, disabled: disabled, label: label, action: action) {
-            Image(systemName: icon)
         }
     }
 

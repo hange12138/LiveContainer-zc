@@ -16,7 +16,6 @@ struct NCDownloadsView: View {
 
     @State private var packages: [NCDownloadedPackage] = []
     @State private var installingID: String?
-    @State private var pendingDelete: NCDownloadedPackage?
     @State private var sourceStore = NCSourceStore.shared
 
     var body: some View {
@@ -33,6 +32,7 @@ struct NCDownloadsView: View {
                         ForEach(packages) { package in
                             row(package)
                         }
+                        .onDelete(perform: deletePackages)
                     }
                 }
             }
@@ -44,22 +44,6 @@ struct NCDownloadsView: View {
                 }
             }
             .task { reload() }
-            .alert(
-                "nc.downloads.deleteTitle".loc,
-                isPresented: Binding(
-                    get: { pendingDelete != nil },
-                    set: { if !$0 { pendingDelete = nil } }
-                ),
-                presenting: pendingDelete
-            ) { package in
-                Button("lc.common.delete".loc, role: .destructive) {
-                    NCDownloadedPackages.delete(package)
-                    reload()
-                }
-                Button("lc.common.cancel".loc, role: .cancel) {}
-            } message: { package in
-                Text(package.fileName)
-            }
         }
     }
 
@@ -100,13 +84,16 @@ struct NCDownloadsView: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                pendingDelete = package
-            } label: {
-                Label("lc.common.delete".loc, systemImage: "trash")
-            }
-            .tint(.red)
+    }
+
+    /// Native List swipe-to-delete (the same red Delete action and row
+    /// removal animation as the Tweaks module list).
+    private func deletePackages(at offsets: IndexSet) {
+        for index in offsets {
+            NCDownloadedPackages.delete(packages[index])
+        }
+        withAnimation(.default) {
+            packages.remove(atOffsets: offsets)
         }
     }
 

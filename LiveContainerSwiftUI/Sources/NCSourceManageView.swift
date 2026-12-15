@@ -16,7 +16,6 @@ struct NCSourceManageView: View {
     @State private var address = ""
     @State private var error: String?
     @State private var isAdding = false
-    @State private var pendingRemoval: NCSourceStore.Entry?
 
     var body: some View {
         NavigationStack {
@@ -28,15 +27,8 @@ struct NCSourceManageView: View {
                     } else {
                         ForEach(store.entries) { entry in
                             row(entry)
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) {
-                                        pendingRemoval = entry
-                                    } label: {
-                                        Label("lc.sources.removeSource".loc, systemImage: "trash")
-                                    }
-                                    .tint(.red)
-                                }
                         }
+                        .onDelete(perform: removeSources)
                     }
                 } header: {
                     Text("nc.sources.manage.current".loc + " (\(store.entries.count))")
@@ -82,22 +74,14 @@ struct NCSourceManageView: View {
                         .fontWeight(.semibold)
                 }
             }
-            .alert(
-                "lc.sources.removeConfirmation.title".loc,
-                isPresented: Binding(
-                    get: { pendingRemoval != nil },
-                    set: { if !$0 { pendingRemoval = nil } }
-                ),
-                presenting: pendingRemoval
-            ) { entry in
-                Button("lc.common.delete".loc, role: .destructive) {
-                    store.remove(entry)
-                    pendingRemoval = nil
-                }
-                Button("lc.common.cancel".loc, role: .cancel) {}
-            } message: { entry in
-                Text(entry.name)
-            }
+        }
+    }
+
+    /// Native swipe-to-delete with the system red Delete action and the
+    /// list row removal animation, matching the Tweaks module list.
+    private func removeSources(at offsets: IndexSet) {
+        for index in offsets {
+            store.remove(store.entries[index])
         }
     }
 
