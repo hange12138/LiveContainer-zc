@@ -41010,6 +41010,29 @@
           }
         }
       }
+    },
+    "nc.settings.importFromStore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Certificate from AltStore / SideStore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 AltStore / SideStore 导入证书"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 AltStore / SideStore 匯入憑證"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
