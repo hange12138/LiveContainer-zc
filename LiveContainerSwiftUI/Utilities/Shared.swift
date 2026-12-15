@@ -87,12 +87,20 @@ class SharedModel: ObservableObject {
     
     public static let keychainAccessGroupCount = 128
     
+    /// Whether this is a second copy of the app. A copy is the same app under a
+    /// numbered name — bundle id `com.kdt.LiveContainer2` and scheme
+    /// `livecontainer2` — so comparing its scheme with the host's tells nothing:
+    /// the host is the copy itself, as the old LiveContainer compared it with
+    /// the first copy's name. The number in the name is what differs, and both
+    /// the bundle id and the scheme carry it, while a Debug build's team suffix
+    /// only ends the bundle id.
     func updateMultiLCStatus() {
-        if LCUtils.appUrlScheme()?.lowercased() != LCSharedUtils.hostAppUrlScheme().lowercased() {
-            multiLCStatus = 2
-        } else {
-            multiLCStatus = 0
+        let scheme = LCUtils.appUrlScheme()?.lowercased() ?? ""
+        let bundleIdentifier = Bundle.main.bundleIdentifier?.lowercased() ?? ""
+        let isNumbered = { (text: String) in
+            text.range(of: "[0-9]+$", options: .regularExpression) != nil
         }
+        multiLCStatus = isNumbered(scheme) && isNumbered(bundleIdentifier) ? 2 : 0
     }
     
     init() {

@@ -14,6 +14,11 @@ enum HomeLayoutStorage {
     private static var layoutKey: String {
         forThisCopy("ZCHomeScreenLayout")
     }
+    /// The layout one save back, kept so a save that went wrong can be undone
+    /// and so a layout that can't be read has something to fall back to.
+    private static var backupKey: String {
+        forThisCopy("ZCHomeScreenLayoutBackup")
+    }
     /// The page an app was opened from. zContainer quits on the way into the
     /// app, so its state can't be restored any other way.
     private static var returnPageKey: String {
@@ -52,7 +57,14 @@ enum HomeLayoutStorage {
         guard let data = saved else {
             return nil
         }
-        return try? JSONDecoder().decode(HomeLayout.self, from: data)
+        if let layout = try? JSONDecoder().decode(HomeLayout.self, from: data) {
+            return layout
+        }
+        // The backup, when the saved layout can't be read.
+        guard let backup = defaults.data(forKey: backupKey) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(HomeLayout.self, from: backup)
     }
 
     /// Saves the layout. The apps' order is also written as LiveContainer's
@@ -60,6 +72,19 @@ enum HomeLayoutStorage {
     static func save(_ layout: HomeLayout) {
         guard let data = try? JSONEncoder().encode(layout) else {
             return
+        }
+        // A layout with no icon is what a copy that can't see the apps' group
+        // makes. Saving it over a layout that has icons would take those icons
+        // and the folders they were in for good, so the one with icons is kept.
+        let previous = defaults.data(forKey: layoutKey)
+        if let previous, layout.appKeysInOrder.isEmpty,
+           let saved = try? JSONDecoder().decode(HomeLayout.self, from: previous),
+           !saved.appKeysInOrder.isEmpty {
+            return
+        }
+        if let previous {
+            // One save back, for a layout that went wrong.
+            defaults.set(previous, forKey: backupKey)
         }
         defaults.set(data, forKey: layoutKey)
         // The share extension lists the first zContainer's apps.
