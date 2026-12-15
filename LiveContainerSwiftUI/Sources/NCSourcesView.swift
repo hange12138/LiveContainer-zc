@@ -74,7 +74,6 @@ struct NCSourcesView: View {
                         isBusy: busyIDs.contains(bundleID),
                         hasUpdate: updates.updates.contains { $0.id == bundleID },
                         isInstalled: installedVersions[bundleID] != nil,
-                        onGet: { install(detailApp) },
                         onUpdate: {
                             if let item = updates.updates.first(where: { $0.id == bundleID }) {
                                 updateApp(item)
