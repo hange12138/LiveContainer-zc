@@ -70,10 +70,11 @@ struct NCSourcesView: View {
                     let bundleID = detailApp.bundleIdentifier
                     NCSourceAppDetailView(
                         app: detailApp,
+                        install: { version in install(detailApp, version: version) },
                         isBusy: busyIDs.contains(bundleID),
                         hasUpdate: updates.updates.contains { $0.id == bundleID },
                         isInstalled: installedVersions[bundleID] != nil,
-                        onGet: { version in install(detailApp, version: version) },
+                        onGet: { install(detailApp) },
                         onUpdate: {
                             if let item = updates.updates.first(where: { $0.id == bundleID }) {
                                 updateApp(item)
