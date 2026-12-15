@@ -29,7 +29,13 @@ import SwiftUI
             LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
             LCUtils.appGroupUserDefault.setValue(UIDevice.current.buildVersion, forKey: "LCLastIOSBuildVersion")
         }
-        
+
+        // Keep Alive's guest module ships inside the app as base64; put it in
+        // the Tweaks folders here too, so the setting's default (on) works
+        // without the person ever opening its page and toggling it.
+        let keepAlive = UserDefaults.standard.object(forKey: "LCKeepAliveEnabled") as? Bool ?? true
+        CZFHostKeepAlive.syncGuestModule(enabled: keepAlive)
+
         return true
     }
     

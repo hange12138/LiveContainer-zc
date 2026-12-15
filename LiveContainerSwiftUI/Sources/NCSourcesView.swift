@@ -13,7 +13,6 @@ import SwiftUI
 
 struct NCSourcesView: View {
     @Environment(AppLaunchCoordinator.self) private var coordinator
-    @Environment(HomeScreenModel.self) private var homeModel
 
     @State private var store = NCSourceStore.shared
     @State private var updates = NCSourceUpdateMonitor.shared
@@ -28,6 +27,9 @@ struct NCSourcesView: View {
     @State private var isAdding = false
     @State private var isRefreshing = false
     @State private var showManage = false
+    @State private var showDownloads = false
+    // The Downloads page exists while Settings > Source Management has it on.
+    @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
 
     /// Bundle ids currently downloading/installing, so the card button spins.
     @State private var busyIDs = Set<String>()
@@ -80,6 +82,15 @@ struct NCSourcesView: View {
                     .disabled(store.entries.isEmpty || isRefreshing)
                     .accessibilityLabel("lc.sources.refreshAll".loc)
 
+                    if downloadsPageEnabled {
+                        Button {
+                            showDownloads = true
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                        }
+                        .accessibilityLabel("nc.downloads.title".loc)
+                    }
+
                     Button {
                         showManage = true
                     } label: {
@@ -100,6 +111,9 @@ struct NCSourcesView: View {
             }
             .sheet(isPresented: $showManage) {
                 NCSourceManageSheet(store: store)
+            }
+            .sheet(isPresented: $showDownloads) {
+                NCDownloadsView()
             }
         }
     }
@@ -306,7 +320,7 @@ struct NCSourcesView: View {
     private func cardAction(for app: AltStoreSourceApp) -> some View {
         let bundleID = app.bundleIdentifier
         if busyIDs.contains(bundleID) {
-            ProgressView().controlSize(.small)
+            NCInstallProgressRing(download: coordinator.downloadHelper)
                 .frame(minWidth: 64, minHeight: 30)
         } else if let update = updates.updates.first(where: { $0.id == bundleID }) {
             Button {
@@ -368,7 +382,8 @@ struct NCSourcesView: View {
             Spacer(minLength: 8)
 
             if busyIDs.contains(item.id) {
-                ProgressView().controlSize(.small).frame(minWidth: 64)
+                NCInstallProgressRing(download: coordinator.downloadHelper)
+                    .frame(minWidth: 64)
             } else {
                 Button {
                     updateApp(item)
@@ -402,8 +417,8 @@ struct NCSourcesView: View {
         guard let version = requested ?? app.latestVersion ?? app.versions.first else { return }
         let address = version.downloadURL.absoluteString
         busyIDs.insert(app.bundleIdentifier)
-        // Collapse to the Home Screen: its install pie carries the whole flow.
-        homeModel.goHome()
+        // Stay here: the row's ring follows the download and install, the same
+        // progress the Home Screen's pie will show when you go back.
         Task {
             await coordinator.install(fromAddress: address, showsDownloadCard: false)
             busyIDs.remove(app.bundleIdentifier)
@@ -415,7 +430,6 @@ struct NCSourcesView: View {
     private func updateApp(_ item: NCSourceUpdate) {
         guard let address = item.downloadURL?.absoluteString else { return }
         busyIDs.insert(item.id)
-        homeModel.goHome()
         Task {
             await coordinator.install(
                 fromAddress: address,

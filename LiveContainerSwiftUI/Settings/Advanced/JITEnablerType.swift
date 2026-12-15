@@ -24,13 +24,24 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
         rawValue
     }
 
-    /// The tool set in Settings, or Zeus when none was chosen.
+    /// The tools Settings offers. Zeus's case stays so its saved raw value
+    /// still decodes, but zContainer neither ships Zeus nor starts apps
+    /// through it, so it isn't a choice.
+    static let selectable: [JITEnablerType] = allCases.filter { $0 != .Zeus }
+
+    /// The tool used when none was chosen, and when Zeus was chosen before
+    /// Zeus was dropped.
+    static let fallback: JITEnablerType = .StikJIT
+
+    /// The tool set in Settings, or StikDebug when none was chosen, or when
+    /// what was chosen was Zeus.
     static var current: JITEnablerType {
         let defaults = LCUtils.appGroupUserDefault
         guard defaults.object(forKey: storageKey) != nil else {
-            return .Zeus
+            return fallback
         }
-        return JITEnablerType(rawValue: defaults.integer(forKey: storageKey)) ?? .Zeus
+        let chosen = JITEnablerType(rawValue: defaults.integer(forKey: storageKey)) ?? fallback
+        return chosen == .Zeus ? fallback : chosen
     }
 
     /// The app group defaults key the choice is saved under.

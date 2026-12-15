@@ -9,7 +9,7 @@ import SwiftUI
 /// it, as a list to tick like the Settings app's choices, and the address and
 /// UDID the tools that run as a server need.
 struct JITSettingsView: View {
-    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) private var enabler: JITEnablerType = .Zeus
+    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) private var enabler: JITEnablerType = .fallback
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) private var serverAddress = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) private var deviceUDID = ""
 
@@ -17,7 +17,7 @@ struct JITSettingsView: View {
         List {
             Section {
                 Picker("lc.settings.jitEnabler".loc, selection: $enabler) {
-                    ForEach(JITEnablerType.allCases) { type in
+                    ForEach(JITEnablerType.selectable) { type in
                         Text(type.displayName)
                             .tag(type)
                     }

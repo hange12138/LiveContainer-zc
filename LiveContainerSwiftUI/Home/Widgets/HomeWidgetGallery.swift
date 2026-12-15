@@ -126,6 +126,9 @@ private struct HomeWidgetSizes: View {
 
     private func add() {
         model.addWidget(HomeWidget(size: size, kinds: [kind]))
+        // Adding a widget is the moment it may ask for what it shows, rather
+        // than a first launch opening with those questions.
+        HomeWidgetAccess.shared.request(for: kind)
     }
 }
 

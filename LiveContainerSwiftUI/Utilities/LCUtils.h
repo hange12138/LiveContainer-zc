@@ -3,6 +3,14 @@
 #import "utils.h"
 @import UIKit;
 
+/// The store that put this copy on the iPhone, for the certificate import
+/// row: SideStore and AltStore keep a signing certificate this app can take.
+typedef NS_ENUM(NSInteger, NCInstalledStore){
+    NCInstalledStoreNone = -1,
+    NCInstalledStoreSideStore = 0,
+    NCInstalledStoreAltStore = 1
+};
+
 void refreshFile(NSString* execPath);
 int dyld_get_program_sdk_version(void);
 uint32_t dyld_get_sdk_version(const struct mach_header* mh);
@@ -32,6 +40,7 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 + (NSData*)bookmarkForURL:(NSURL*) url;
 
 + (BOOL)isAppGroupAltStoreLike;
++ (NCInstalledStore)installedStore;
 + (NSURL *)archiveIPAWithBundleName:(NSString *)newBundleName includingExtraInfoDict:(NSDictionary *)extraInfoDict error:(NSError **)error;
 
 @end

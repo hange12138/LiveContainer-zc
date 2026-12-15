@@ -257,6 +257,8 @@ private struct HomePadWidgetSizes: View {
 
     private func add() {
         model.addWidget(HomeWidget(size: size ?? .small, kinds: [kind]))
+        // Adding a widget is the moment it may ask for what it shows.
+        HomeWidgetAccess.shared.request(for: kind)
     }
 
     private enum Design {

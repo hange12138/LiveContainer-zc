@@ -36,11 +36,15 @@ enum WallpaperFile {
         UIImage(contentsOfFile: url.path(percentEncoded: false))?.preparingForDisplay()
     }
 
-    /// The halo zContainer comes with, decoded for drawing: a square one for
-    /// iPads, which fills their screens in both orientations, and a tall one
-    /// for iPhones. `Scripts/zc/art/wallpaper` renders both.
-    static func loadDefault(isPad: Bool) -> UIImage? {
-        UIImage(named: isPad ? "DefaultWallpaperPad" : "DefaultWallpaperPhone")?.preparingForDisplay()
+    /// The wallpaper that comes with the app: a NContainer-blue halo drawn in
+    /// code (`HomeWallpaperGradient`), sized for `screenSize` so it fills the
+    /// screen in either orientation without a picture in the bundle.
+    static func loadDefault(screenSize: CGSize) -> UIImage? {
+        guard screenSize.width > 0, screenSize.height > 0 else {
+            return nil
+        }
+        let image = HomeWallpaperGradient.image(size: screenSize, scale: 2)
+        return image?.preparingForDisplay() ?? image
     }
 
     /// Makes a wallpaper from a photo's data: the picture decoded for

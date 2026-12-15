@@ -2,26 +2,25 @@
 //  NCStoreCertificateImport.swift
 //  LiveContainerSwiftUI
 //
-//  Imports the signing certificate from AltStore / SideStore. Mirrors
-//  LiveContainer's importCertificateFromSideStore: SideStore keeps its current
-//  certificate in the shared keychain service, so take it directly when present;
-//  otherwise (and for AltStore) open the store's certificate export URL, which
-//  calls back into the livecontainer:// certificate route.
+//  The AltStore / SideStore certificate row. Which store is asked is decided
+//  from how this copy was installed (LCUtils.installedStore): the store
+//  declares a UTType when it installs an app, and its app group is the
+//  fallback. A copy that neither store installed shows no row at all.
 //
-//  The row is always shown: URL-scheme detection (canOpenURL) is unreliable for
-//  sideloaded builds and used to hide the entry entirely. Failure is reported
-//  only after an actual attempt.
+//  SideStore keeps its active certificate in the shared keychain service, so
+//  that is read directly; otherwise (and for AltStore) the store's certificate
+//  export URL is opened, which calls back into livecontainer://certificate.
+//  Pushing a certificate in from outside (Baristore and friends) is that same
+//  callback route and is left untouched.
 //
 
 import SwiftUI
 import Security
 import UIKit
 
-enum NCExternalCertStore: String, Identifiable {
+enum NCExternalCertStore {
     case sideStore
     case altStore
-
-    var id: String { rawValue }
 
     var displayName: String {
         switch self {
@@ -36,12 +35,21 @@ enum NCExternalCertStore: String, Identifiable {
         case .altStore: "altstore-classic"
         }
     }
+
+    /// The store this copy came from, or nil when neither installed it.
+    static var installed: NCExternalCertStore? {
+        switch LCUtils.installedStore() {
+        case .sideStore: .sideStore
+        case .altStore: .altStore
+        default: nil
+        }
+    }
 }
 
 @MainActor
 enum NCStoreCertificateImport {
     /// Reads the certificate + password a SideStore-style signer stores under
-    /// the shared keychain service. Returns nil when absent or unreadable.
+    /// the shared keychain service. Nil when absent or unreadable.
     static func readKeychainCertificate() -> (data: Data, password: String)? {
         func read(account: String) -> Data? {
             let query: [String: Any] = [
@@ -68,8 +76,7 @@ enum NCStoreCertificateImport {
         return (certData, password)
     }
 
-    /// Stores a certificate exactly as LiveContainer's store callback does:
-    /// app-group defaults, then the connection reloads and validates it.
+    /// Stores a certificate the way the store callback route does.
     static func store(_ data: Data, password: String) {
         ZeusCertificateImport.store(data, password: password)
     }
@@ -86,46 +93,48 @@ enum NCStoreCertificateImport {
     }
 }
 
-/// Settings row. Always visible; asks which store to import from and reports
-/// failures instead of disappearing when the store isn't detected up front.
+/// The row under Import Certificate. Renders nothing unless AltStore or
+/// SideStore installed this copy; once a certificate is stored it offers a
+/// refresh from the same store instead.
 struct NCStoreCertificateButton: View {
     @Environment(ZeusConnection.self) private var connection
 
-    @State private var showStorePicker = false
     @State private var isWorking = false
     @State private var errorMessage: String?
 
     var body: some View {
-        Button {
-            showStorePicker = true
-        } label: {
-            HStack {
-                Text("nc.settings.importFromStore".loc)
-                if isWorking {
-                    Spacer()
-                    ProgressView().controlSize(.small)
+        if let store = NCExternalCertStore.installed {
+            Button {
+                run(store)
+            } label: {
+                HStack {
+                    Text(title(for: store))
+                    if isWorking {
+                        Spacer()
+                        ProgressView().controlSize(.small)
+                    }
                 }
             }
+            .disabled(isWorking)
+            .alert(
+                "lc.common.error".loc,
+                isPresented: Binding<Bool>.isPresented(for: $errorMessage),
+                presenting: errorMessage
+            ) { _ in
+                Button("lc.common.ok".loc) {}
+            } message: { message in
+                Text(message)
+            }
         }
-        .disabled(isWorking)
-        .confirmationDialog(
-            "AltStore / SideStore",
-            isPresented: $showStorePicker,
-            titleVisibility: .visible
-        ) {
-            Button("SideStore") { run(.sideStore) }
-            Button("AltStore") { run(.altStore) }
-            Button("lc.common.cancel".loc, role: .cancel) {}
-        }
-        .alert(
-            "lc.common.error".loc,
-            isPresented: Binding<Bool>.isPresented(for: $errorMessage),
-            presenting: errorMessage
-        ) { _ in
-            Button("lc.common.ok".loc) {}
-        } message: { message in
-            Text(message)
-        }
+    }
+
+    /// "Import Certificate from X" until one is stored, then "Refresh
+    /// Certificate from X".
+    private func title(for store: NCExternalCertStore) -> String {
+        let key = connection.hasCertificate
+            ? "nc.settings.refreshFromStore %@"
+            : "nc.settings.importFromStore %@"
+        return String(format: key.loc, store.displayName)
     }
 
     private func run(_ store: NCExternalCertStore) {
@@ -133,16 +142,11 @@ struct NCStoreCertificateButton: View {
         Task {
             defer { isWorking = false }
 
-            // SideStore (and compatible stores) keep the active certificate in
-            // the shared keychain; use it without leaving the app.
-            if store == .sideStore,
-               let keychain = NCStoreCertificateImport.readKeychainCertificate() {
+            if let keychain = NCStoreCertificateImport.readKeychainCertificate() {
                 NCStoreCertificateImport.store(keychain.data, password: keychain.password)
                 connection.reload()
                 return
             }
-
-            // Otherwise hand off to the store's certificate export callback.
             if !NCStoreCertificateImport.openStoreExport(store) {
                 errorMessage = "nc.settings.storeOpenFailed".loc
             }

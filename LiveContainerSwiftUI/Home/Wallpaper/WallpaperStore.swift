@@ -123,11 +123,13 @@ final class WallpaperStore {
     /// search follows once it's made.
     private func load() {
         let loading = generation
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        // The screen the drawn default is made for, read here on the main
+        // actor; the picture itself is decoded or drawn off it below.
+        let screenSize = UIScreen.main.bounds.size
         Task {
             let loaded = await Task.detached(priority: .userInitiated) {
                 let photo = WallpaperFile.load()
-                return (photo ?? WallpaperFile.loadDefault(isPad: isPad)).map { image in
+                return (photo ?? WallpaperFile.loadDefault(screenSize: screenSize)).map { image in
                     (image, photo != nil)
                 }
             }.value

@@ -2,6 +2,7 @@
 @import MachO;
 @import UIKit;
 @import Security;
+@import UniformTypeIdentifiers;
 #import <IOKit/IOKitLib.h>
 
 #import "LCUtils.h"
@@ -265,6 +266,37 @@
 + (BOOL)isAppGroupAltStoreLike {
     NSString *groupID = LCSharedUtils.appGroupID;
     return [groupID containsString:@"SideStore"] || [groupID containsString:@"AltStore"];
+}
+
++ (NCInstalledStore)installedStore {
+    static NCInstalledStore ans;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        ans = NCInstalledStoreNone;
+        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: @"";
+        // The store that installed this copy declares a UTType for it, the
+        // accurate signal LiveContainer reads first.
+        if (bundleID.length) {
+            if ([UTType typeWithIdentifier:[NSString stringWithFormat:@"io.sidestore.Installed.%@", bundleID]]) {
+                ans = NCInstalledStoreSideStore;
+                return;
+            }
+            if ([UTType typeWithIdentifier:[NSString stringWithFormat:@"io.altstore.Installed.%@", bundleID]]) {
+                ans = NCInstalledStoreAltStore;
+                return;
+            }
+        }
+        // Fallback: the app group only these stores hand to what they install.
+        // A copy sideloaded by anything else keeps none of them, so the
+        // certificate row stays hidden.
+        NSString *groupID = LCSharedUtils.appGroupID ?: @"";
+        if ([groupID containsString:@"SideStore"]) {
+            ans = NCInstalledStoreSideStore;
+        } else if ([groupID containsString:@"AltStore"]) {
+            ans = NCInstalledStoreAltStore;
+        }
+    });
+    return ans;
 }
 
 + (NSURL *)archiveIPAWithBundleName:(NSString*)newBundleName includingExtraInfoDict:(NSDictionary *)extraInfoDict error:(NSError **)error {
