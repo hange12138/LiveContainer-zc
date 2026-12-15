@@ -11,6 +11,17 @@ DEVELOPMENT_TEAM[config=Release] = AAAAA11111
 DEVELOPMENT_TEAM_SUFFIX[config=Debug] = .$(DEVELOPMENT_TEAM)
 DEVELOPMENT_TEAM_SUFFIX[config=Release] =
 
+LIVECONTAINER_BUNDLE_IDENTIFIER = com.kdt.ncontainer$(DEVELOPMENT_TEAM_SUFFIX)
+// The app group the app and its extensions share with Zeus, which assigns
+// group.app.reiko.zeus.TEAM. SideStore, AltStore and Impactor append the team
+// the same way. The name stays the same for every build, whatever its bundle
+// ID, and zContainer picks the group from its own entitlements
+// (LCSharedUtils appGroupID).
+// The groups the old LiveContainer build (com.kdt.ncontainer) used, so an
+// install over it finds the same Apps folder and keeps what it installed.
 APP_GROUP_SIDESTORE = group.com.SideStore.SideStore$(DEVELOPMENT_TEAM_SUFFIX)
 APP_GROUP_ALTSTORE = group.com.rileytestut.AltStore$(DEVELOPMENT_TEAM_SUFFIX)
-LIVECONTAINER_BUNDLE_IDENTIFIER = com.kdt.livecontainer$(DEVELOPMENT_TEAM_SUFFIX)
+// NContainer keeps its own app group: it is installed beside LiveContainer and
+// zContainer for comparison, so it must not share their Apps folder.
+APP_GROUP_N = group.com.kdt.ncontainer$(DEVELOPMENT_TEAM_SUFFIX)
+APP_GROUP = group.app.reiko.zeus$(DEVELOPMENT_TEAM_SUFFIX)

@@ -631,7 +631,7 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
             }
         }
         if(scheme.length == 0) {
-            scheme = @"livecontainer";
+            scheme = @"ncontainer";
         }
     });
     return scheme;

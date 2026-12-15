@@ -22,9 +22,6 @@ struct HomePresentedScreenView: View {
     /// This screen's whole size, measured on iPad only and handed down as
     /// `presentedScreenSize`. It stays nil on iPhone.
     @State private var size: CGSize?
-    /// Whether Settings' list shows the Home button in its own bottom bar.
-    @State private var settingsHasHomeButton = false
-
     var body: some View {
         Group {
             switch screen {
@@ -36,10 +33,9 @@ struct HomePresentedScreenView: View {
                 HomeAppSettingsScreen(app: app)
             }
         }
-        .onPreferenceChange(SettingsBottomBarHomeButton.self) { hasButton in
-            settingsHasHomeButton = hasButton
-        }
-        .homeButtonBar(isShown: showsHomeButtonBar && !settingsHasHomeButton, action: model.goHome)
+        // No Home button bar over Settings, Sources or App Settings: each
+        // has its own in-page back/done control, as asked.
+        .homeButtonBar(isShown: false, action: model.goHome)
         .background {
             if !SharedModel.isPhone {
                 Color.clear
@@ -59,18 +55,6 @@ struct HomePresentedScreenView: View {
         // A screen presented over the Home Screen doesn't keep the tint given
         // the window's root, so it's given again: Zeus's pink, switches too.
         .tint(AppAccent.color)
-    }
-
-    /// Whether the Home button shows in a bar across the bottom. Settings and
-    /// Sources fill the window themselves and keep no Home button, as asked;
-    /// an app's settings page still has one to get back.
-    private var showsHomeButtonBar: Bool {
-        switch screen {
-        case .settings, .sources:
-            return false
-        case .appSettings:
-            return true
-        }
     }
 
     private func sizeChanged(_ newSize: CGSize) {
