@@ -18,8 +18,11 @@ struct NCSourcesView: View {
     @State private var removing: NCSourceStore.Entry?
     /// The app whose install was asked for, so its button can say so.
     @State private var installingAppID: UUID?
+    /// The app whose detail page is pushed.
+    @State private var detailApp: AltStoreSourceApp?
 
     var body: some View {
+        NavigationStack {
         List {
             if store.entries.isEmpty {
                 emptySection
@@ -30,6 +33,16 @@ struct NCSourcesView: View {
             }
         }
         .listSectionSpacing(.compact)
+        .navigationDestination(isPresented: Binding(
+            get: { detailApp != nil },
+            set: { if !$0 { detailApp = nil } }
+        )) {
+            if let detailApp {
+                NCSourceAppDetailView(app: detailApp) { version in
+                    install(detailApp, version: version)
+                }
+            }
+        }
         .navigationTitle("nc.sources.title".loc)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -73,6 +86,7 @@ struct NCSourcesView: View {
             Button("lc.common.cancel".loc, role: .cancel) {
                 removing = nil
             }
+        }
         }
     }
 
@@ -204,12 +218,16 @@ struct NCSourcesView: View {
             .disabled(installingAppID != nil)
         }
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            detailApp = app
+        }
     }
 
     // MARK: Actions
 
-    private func install(_ app: AltStoreSourceApp) {
-        guard let version = app.latestVersion ?? app.versions.first else { return }
+    private func install(_ app: AltStoreSourceApp, version requested: AltStoreSourceAppVersion? = nil) {
+        guard let version = requested ?? app.latestVersion ?? app.versions.first else { return }
         let address = version.downloadURL.absoluteString
         installingAppID = app.id
         // Collapse the source page back to the Home Screen first: the Home
