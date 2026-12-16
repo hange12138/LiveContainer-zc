@@ -138,6 +138,7 @@ struct NCSourcesView: View {
                     NCSourceAppDetailView(
                         app: detailApp,
                         install: { version in install(detailApp, version: version) },
+                        isBusy: isInstalling(bundleID),
                         hasUpdate: updates.updates.contains { $0.id == bundleID },
                         isInstalled: installedVersions[bundleID] != nil,
                         onUpdate: {
@@ -430,14 +431,11 @@ struct NCSourcesView: View {
     @ViewBuilder
     private func cardAction(for app: AltStoreSourceApp) -> some View {
         let bundleID = app.bundleIdentifier
-        let job = coordinator.activeInstallJob(for: bundleID)
         // Fixed-width trailing slot: swapping the capsule for the 36pt ring
         // never shifts the row's text or the control's trailing edge.
         NCSourceActionButton(
             bundleID: bundleID,
-            state: coordinator.installControlState(for: bundleID),
-            download: job?.download,
-            installProgress: Double(coordinator.installProgress),
+            isBusy: isInstalling(bundleID),
             hasUpdate: updates.updates.contains { $0.id == bundleID },
             isInstalled: installedVersions[bundleID] != nil,
             onGet: { install(app) },
@@ -499,9 +497,7 @@ struct NCSourcesView: View {
 
             NCSourceActionButton(
                 bundleID: item.id,
-                state: coordinator.installControlState(for: item.id),
-                download: coordinator.activeInstallJob(for: item.id)?.download,
-                installProgress: Double(coordinator.installProgress),
+                isBusy: isInstalling(item.id),
                 hasUpdate: true,
                 isInstalled: true,
                 onGet: {},
@@ -553,29 +549,48 @@ struct NCSourcesView: View {
         downloadCount = NCDownloadedPackages.load().count
     }
 
+    /// Whether the row for `bundleID` is the one currently installing. The
+    /// active id lives on the global coordinator, not in page state, so
+    /// leaving for the Home Screen and coming back keeps the ring.
+    private func isInstalling(_ bundleID: String) -> Bool {
+        coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
+    }
+
+    private func runSourceInstall(bundleID: String, _ work: @escaping () async -> Void) {
+        // Set synchronously so a quick second tap can't start a parallel
+        // install before the coordinator flips its own busy flag, and don't
+        // overwrite the row already running.
+        guard coordinator.activeSourceBundleID == nil, !coordinator.isInstalling else { return }
+        coordinator.activeSourceBundleID = bundleID
+        // Stay here: the row's ring follows the download and install, the same
+        // progress the Home Screen's pie shows when you go back.
+        Task {
+            await work()
+            if coordinator.activeSourceBundleID == bundleID {
+                coordinator.activeSourceBundleID = nil
+            }
+            refreshInstalled()
+            NCSourceUpdateMonitor.shared.refresh()
+        }
+    }
+
     private func install(_ app: AltStoreSourceApp, version requested: AltStoreSourceAppVersion? = nil) {
         guard let version = requested ?? app.latestVersion ?? app.versions.first else { return }
-        // Downloads run in parallel and finished IPAs install serially; the
-        // queue ignores a duplicate tap while this app is already active.
-        coordinator.enqueueSourceInstall(
-            bundleID: app.bundleIdentifier,
-            name: app.name,
-            version: version.version,
-            iconURL: app.iconURL,
-            address: version.downloadURL.absoluteString
-        )
+        let address = version.downloadURL.absoluteString
+        runSourceInstall(bundleID: app.bundleIdentifier) {
+            await coordinator.install(fromAddress: address, showsDownloadCard: false)
+        }
     }
 
     private func updateApp(_ item: NCSourceUpdate) {
         guard let address = item.downloadURL?.absoluteString else { return }
-        coordinator.enqueueSourceInstall(
-            bundleID: item.id,
-            name: item.app.name,
-            version: item.latestVersion,
-            iconURL: item.app.iconURL,
-            address: address,
-            policy: .sourceUpdate(bundleIdentifier: item.id)
-        )
+        runSourceInstall(bundleID: item.id) {
+            await coordinator.install(
+                fromAddress: address,
+                showsDownloadCard: false,
+                policy: .sourceUpdate(bundleIdentifier: item.id)
+            )
+        }
     }
 
     private func refresh() {

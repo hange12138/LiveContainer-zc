@@ -46,15 +46,6 @@ final class AppLaunchCoordinator {
     var activeSourceBundleID: String?
     @ObservationIgnored private var installObserver: NSKeyValueObservation?
 
-    /// Source-page installs downloaded together and installed one at a time.
-    /// Downloads run in parallel; unpack/sign/replace runs serially through
-    /// `installLocalIpa`. The array is observed so each source row shows its
-    /// own ring without a single global download helper.
-    var installJobs: [NCInstallJob] = []
-    /// The single pump task draining downloaded jobs into the install critical
-    /// section. Nil when no pump is running.
-    @ObservationIgnored var installPumpTask: Task<Void, Never>?
-
     /// The choices `installReplacePrompt` offers while it is open.
     private(set) var installOptions: [AppReplaceOption] = []
     /// Asks whether a new app replaces an installed app with its bundle ID.

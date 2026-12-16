@@ -15,8 +15,9 @@ struct NCSourceAppDetailView: View {
     let app: AltStoreSourceApp
     /// Installs a chosen version (an older release row).
     let install: (AltStoreSourceAppVersion) -> Void
-    /// Shared action-control state for the header: update / open / get and
-    /// this app's own download/install queue ring.
+    /// Shared action-control state for the header, kept in sync with the
+    /// source list: busy ring / update / open / get.
+    var isBusy: Bool = false
     var hasUpdate: Bool = false
     var isInstalled: Bool = false
     var onUpdate: () -> Void = {}
@@ -34,6 +35,10 @@ struct NCSourceAppDetailView: View {
     @State private var notesExpanded = false
 
     private var bundleID: String { app.bundleIdentifier }
+
+    private var isBusyLive: Bool {
+        coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
+    }
 
     private var hasUpdateLive: Bool {
         updateMonitor.updates.contains { $0.id == bundleID }
@@ -256,9 +261,7 @@ struct NCSourceAppDetailView: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     NCSourceActionButton(
                         bundleID: app.bundleIdentifier,
-                        state: coordinator.installControlState(for: bundleID),
-                        download: coordinator.activeInstallJob(for: bundleID)?.download,
-                        installProgress: Double(coordinator.installProgress),
+                        isBusy: isBusyLive,
                         hasUpdate: hasUpdateLive,
                         isInstalled: isInstalledLive,
                         onGet: {
