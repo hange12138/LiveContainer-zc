@@ -160,7 +160,7 @@ struct HomePresentedScreenView: View {
     /// Where the screen collapses into: its source icon on the Home Screen if
     /// it's still there, otherwise an icon-sized square in the center.
     private func collapseTargetFrame(in screen: CGSize) -> CGRect {
-        if let frame = model.iconFrame(of: screen.sourceItem) {
+        if let frame = model.iconFrame(of: self.screen.sourceItem) {
             return frame
         }
         let side = min(max(min(screen.width, screen.height) * 0.16, 44), 96)
