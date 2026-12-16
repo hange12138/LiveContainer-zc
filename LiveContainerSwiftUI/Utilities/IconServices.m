@@ -503,10 +503,14 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
     if([bundleIdentifier isEqualToString:@"com.apple.Preferences"]) {
         @try {
             NSURL* app = [NSURL fileURLWithPath:@"/Applications/Preferences.app" isDirectory:YES];
+            // Match zContainer's working system-icon path exactly: render
+            // directly from Preferences.app, without a border and with the
+            // normal specialIconOptions (2). The bordered/special-0 variant
+            // could return the phone's current appearance for both requests.
             UIImage* image = [UIImage generateIconForBundleURL:app
                                                          style:style
-                                                     hasBorder:YES
-                                            specialIconOptions:0];
+                                                     hasBorder:NO
+                                            specialIconOptions:2];
             if(NCSystemIconUsable(image, strictGear)) {
                 return image;
             }
@@ -526,8 +530,8 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
                 if(bundleURL) {
                     UIImage* image = [UIImage generateIconForBundleURL:bundleURL
                                                                  style:style
-                                                             hasBorder:YES
-                                                    specialIconOptions:0];
+                                                             hasBorder:NO
+                                                    specialIconOptions:2];
                     if(NCSystemIconUsable(image, strictGear)) {
                         return image;
                     }

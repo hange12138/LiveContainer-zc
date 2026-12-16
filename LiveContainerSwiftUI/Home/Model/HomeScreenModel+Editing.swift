@@ -163,50 +163,29 @@ extension HomeScreenModel {
         }
     }
 
-    /// Page dragging follows the iOS rule the user described: while held on
-    /// the central body of another icon the folder arms; as soon as the
-    /// finger moves out toward a gap the merge cancels and the icons make way
-    /// for an insertion. There is no wide frozen outer band for an unarmed
-    /// hover — that band swallowed the gap between two icons, so neither
-    /// insertion nor folder happened. Once a folder has actually armed, a
-    /// small keep band absorbs finger jitter. Dragging a large folder or a
-    /// widget yields no merge candidate (see `mergeCandidate`), so those keep
-    /// normal reflow and resize.
+    /// Page dragging uses zContainer's original delayed-reflow state machine.
+    /// The crucial difference from the Dock is NOT the hit rectangle: an
+    /// immediate page `move(to:)` changes the target centres before the hover
+    /// can arm, so the next drag event misses and reflows again. The Dock only
+    /// schedules reflow. Do the same here: hovering an icon cancels reflow and
+    /// arms the folder; everywhere else reflow is delayed, not applied now.
+    /// Free-placement gaps, large folders and widgets keep their existing
+    /// `dropSlot` / `rememberPlace` / `mergeCandidate` behaviour.
     private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
-        let armedCandidate = mergeCandidate(at: center, metrics: metrics,
-                                            zoneScale: HomeDesign.pageMergeZone)
-        if armedCandidate != blockedMerge {
+        let candidate = mergeCandidate(at: center, metrics: metrics,
+                                       zoneScale: HomeDesign.pageMergeZone)
+        if candidate != blockedMerge {
             blockedMerge = nil
         }
-        if let candidate = armedCandidate, candidate != blockedMerge {
+        if let candidate, candidate != blockedMerge {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
             scheduleMerge(into: candidate, delay: HomeDesign.pageMergeDelay)
-            return
-        }
-
-        // Hysteresis only for a folder that already armed: staying near that
-        // same icon keeps it highlighted instead of starting an insertion.
-        if let armed = drag?.mergeTarget,
-           let keep = mergeCandidate(at: center, metrics: metrics,
-                                     zoneScale: HomeDesign.pageMergeKeepZone),
-           keep == armed {
-            reflowTask?.cancel()
-            reflowTask = nil
-            pendingTarget = nil
-            return
-        }
-
-        cancelMerge()
-        rememberPlace(of: center, metrics: metrics)
-        let target = dropSlot(at: center, metrics: metrics)
-        if case .page = target {
-            if target != drag?.target {
-                move(to: target)
-            }
         } else {
-            scheduleReflow(to: target)
+            cancelMerge()
+            rememberPlace(of: center, metrics: metrics)
+            scheduleReflow(to: dropSlot(at: center, metrics: metrics))
         }
     }
 
@@ -536,6 +515,10 @@ extension HomeScreenModel {
         }
         page = min(max(currentPage - emptyPagesBefore, 0), final.pages.count - 1)
         HomeLayoutStorage.save(final)
+        // A landing observed during the drag was intentionally deferred. Now
+        // that the finger is gone, settle it into its reserved pie instead of
+        // leaving the icon at reconcile's provisional append position.
+        syncInstallReservations()
     }
 
     /// Where the dragged icon goes if dropped at `center` now: a place in the

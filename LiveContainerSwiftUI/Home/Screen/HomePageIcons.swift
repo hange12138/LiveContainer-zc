@@ -146,7 +146,9 @@ struct HomePageIcons: View {
         // back to a free slot after the blank became an icon and look like it
         // jumped.
         let installed = Set(model.apps.values.map(\.bundleIdentifier))
-        let jobs = coordinator.queuedSlotJobs().filter { !installed.contains($0.bundleID) }
+        let jobs = coordinator.queuedSlotJobs().filter {
+            !installed.contains($0.bundleID) && !model.hasSettledInstall($0.id)
+        }
         var working = layout
         return jobs.map { job in
             let blank = HomeScreenModel.installReservation(for: job.id)
@@ -156,8 +158,11 @@ struct HomePageIcons: View {
             } else {
                 // Blank not written yet: reserve the same preferred page slot
                 // on a throwaway copy so pies still show immediately, in order.
+                // Use the exact same allocator as applyInstallReservations.
+                // A different fallback here made the pie appear in one cell,
+                // then its real reservation—and later the app—in another.
                 let probe = HomeItem.blank(UUID().uuidString)
-                working.append(probe, preferringPage: model.page)
+                working.reserveInstallSlot(probe, preferringPage: model.page)
                 if let slot = working.slot(of: probe) {
                     center = self.center(of: slot, in: working)
                 } else {

@@ -232,6 +232,19 @@ struct HomeLayout: Codable, Equatable, Sendable {
         return best?.index
     }
 
+    /// The one allocation routine used both by the real reservation blank and
+    /// by the pie's immediate pre-observation preview. Reusing the earliest
+    /// visible manual gap first, then the first grid hole, means those two
+    /// paths cannot choose different cells for the same download.
+    mutating func reserveInstallSlot(_ item: HomeItem, preferringPage preferred: Int?) {
+        if let page = preferred, page >= 0, page < pages.count,
+           let gapIndex = firstManualGap(on: page) {
+            pages[page][gapIndex] = item
+            return
+        }
+        append(item, preferringPage: preferred)
+    }
+
     /// Takes an item out, wherever it is, a folder included. The page or
     /// folder it leaves can end up empty; `removeEmptyPages()` and
     /// `removeEmptyFolders()` tidy that up. A widget's settings stay, for

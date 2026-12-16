@@ -34,6 +34,10 @@ final class HomeScreenModel {
     /// The apps the Home Screen shows, by their Home Screen key. Hidden apps
     /// aren't among them.
     private(set) var apps: [String: LCAppModel] = [:]
+    /// Jobs whose real icon has already replaced their reservation. Needed
+    /// when a source's bundle id differs from the installed app's: filtering
+    /// by that source id alone would otherwise allocate the same job again.
+    @ObservationIgnored private var settledInstallJobIDs = Set<UUID>()
     /// Where the icons are, as saved.
     var layout: HomeLayout
 
@@ -345,11 +349,22 @@ final class HomeScreenModel {
         // Never re-lay the page out under a finger.
         guard drag == nil, !isDropping else { return }
         var updated = layout
-        guard applyInstallReservations(in: &updated) else { return }
+        // A landing can arrive after installIpaFile published the app. Settle
+        // here as well as in syncApps, because this observation is the next
+        // callback in that ordering; applying blanks alone cannot move an app
+        // that reconcile already appended somewhere else.
+        settleInstallReservations(in: &updated, apps: sharedModel.apps)
+        applyInstallReservations(in: &updated)
+        guard updated != layout else { return }
         withAnimation(HomeDesign.reflow) {
             layout = updated
         }
         HomeLayoutStorage.save(updated)
+    }
+
+    /// Whether a job's pie has already become its real app icon.
+    func hasSettledInstall(_ jobID: UUID) -> Bool {
+        settledInstallJobIDs.contains(jobID)
     }
 
     /// Adds the blanks the queue needs and removes the ones it no longer
@@ -374,19 +389,13 @@ final class HomeScreenModel {
         }
 
         let installed = Set(DataManager.shared.model.apps.map(\.bundleIdentifier))
-        for job in jobs where !installed.contains(job.bundleID) {
+        for job in jobs where !installed.contains(job.bundleID) && !settledInstallJobIDs.contains(job.id) {
             let blank = Self.installReservation(for: job.id)
             guard layout.slot(of: blank) == nil else { continue }
             // Fill a gap the user left on the visible page first, so the pie
             // appears in an actual empty cell near the top rather than after
             // the last icon; only a page with no gap grows at its end.
-            if let preferred = page,
-               preferred >= 0, preferred < layout.pages.count,
-               let gapIndex = layout.firstManualGap(on: preferred) {
-                layout.pages[preferred][gapIndex] = blank
-            } else {
-                layout.append(blank, preferringPage: page)
-            }
+            layout.reserveInstallSlot(blank, preferringPage: page)
         }
         layout.removeEmptyPages()
         return layout != before
@@ -405,6 +414,7 @@ final class HomeScreenModel {
     private func settleInstallReservations(in layout: inout HomeLayout, apps newApps: [LCAppModel]) {
         var keyByBundle: [String: String] = [:]
         var unplacedKeys: [String] = []
+        let availableKeys = Set(newApps.compactMap(\.homeKey))
         for app in newApps {
             guard let key = app.homeKey else { continue }
             if keyByBundle[app.bundleIdentifier] == nil {
@@ -444,10 +454,12 @@ final class HomeScreenModel {
             }
 
             var key: String?
-            if let exact = placement.homeKey, layout.slot(of: .app(exact)) == nil {
+            // The exact key remains eligible even if reconcile already put it
+            // at the end. `replace` removes that provisional icon and puts it
+            // back into this job's blank, restoring the pie's original cell.
+            if let exact = placement.homeKey, availableKeys.contains(exact) {
                 key = exact
-            } else if let byBundle = keyByBundle[placement.bundleID],
-                      layout.slot(of: .app(byBundle)) == nil {
+            } else if let byBundle = keyByBundle[placement.bundleID] {
                 key = byBundle
             } else if coordinator.pendingLanding[placement.id] != nil, unplacedKeys.count == 1 {
                 // A source can report a different bundle id than the built
@@ -464,6 +476,7 @@ final class HomeScreenModel {
             }
             unplacedKeys.removeAll { $0 == key }
             layout.replace(blank, with: .app(key))
+            settledInstallJobIDs.insert(placement.id)
             if coordinator.pendingLanding[placement.id] != nil {
                 coordinator.acknowledgeLanding(placement.id)
             }

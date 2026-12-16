@@ -2,27 +2,20 @@
 //  HomeSystemAppIcon.swift
 //  LiveContainerSwiftUI
 //
-//  The device's own Home Screen artwork for built-in entries — Settings
-//  (com.apple.Preferences) and the App Store-style Sources entry
-//  (com.apple.AppStore) — rendered by IconServices through
-//  `UIImage.systemAppIcon(forBundleIdentifier:darkStyle:)`.
-//
-//  Each requested appearance is cached under its own key. IconServices'
-//  `ISIconDescriptor.appearance` is the supported way to ask for a variant
-//  (the same path guest-app dark icons use), so we trust the requested style
-//  rather than re-classifying the result by luminance: on the iOS 27 glass
-//  tiles the light and dark artwork are close in brightness and measuring
-//  them could file a correct dark render under the light key.
-//
-//  While a variant is rendering, `image` temporarily serves the other
-//  appearance's real glyph instead of dropping to the drawn placeholder, so
-//  switching appearance never flashes a different-looking icon. A failed
-//  render is retried a few times (the icon daemon can be unavailable in the
-//  first seconds after launch) and is never persisted as a missing result.
+//  Real Settings and App Store artwork rendered on the device by IconServices.
+//  This follows zContainer's working implementation: generate light then dark
+//  sequentially in one background task, directly from the system app bundle,
+//  without pinning UIKit's current trait collection. Separate concurrent
+//  renders and the bordered/special-0 descriptor path can both return the
+//  phone's current appearance for every request, which is how an installation
+//  made in Dark Mode ended up with two dark cache files.
 //
 
 import SwiftUI
 import UIKit
+
+/// IconServices generation is serialized, as in zContainer's single load task.
+private let homeSystemIconRenderQueue = DispatchQueue(label: "HomeSystemAppIcons.render")
 
 @MainActor
 @Observable
@@ -34,87 +27,86 @@ final class HomeSystemAppIcons {
 
     /// Rendered variants that drive a view update when they arrive.
     private var memory: [String: UIImage] = [:]
-    /// Decoded disk images, kept outside observation so a body lookup can
-    /// populate this cache without mutating observed state during update.
+    /// Decoded disk images, outside observation so reading one in a view body
+    /// does not mutate observed state during the update.
     @ObservationIgnored private let diskImages = NSCache<NSString, UIImage>()
-    /// Cache keys with a render currently running.
     @ObservationIgnored private var generating = Set<String>()
 
-    /// Glyph for `bundleID` in the requested appearance. When that exact
-    /// variant is not ready yet, the other appearance's cached glyph is
-    /// returned as a same-shape stand-in; nil only before either exists.
+    /// Exact appearance when available; the other real glyph is only a
+    /// temporary first-render stand-in, never a replacement cached as this style.
     func image(bundleID: String, dark: Bool) -> UIImage? {
-        if let exact = cached(bundleID: bundleID, dark: dark) {
-            return exact
-        }
-        return cached(bundleID: bundleID, dark: !dark)
+        cached(bundleID: bundleID, dark: dark)
+            ?? cached(bundleID: bundleID, dark: !dark)
     }
 
     private func cached(bundleID: String, dark: Bool) -> UIImage? {
         let key = Self.cacheKey(bundleID: bundleID, dark: dark)
-        if let memory = memory[key] {
-            return memory
-        }
-        if let disk = diskImages.object(forKey: key as NSString) {
-            return disk
-        }
-        let url = Self.cacheURL(bundleID: bundleID, dark: dark)
-        if let disk = UIImage(contentsOfFile: url.path(percentEncoded: false)) {
-            diskImages.setObject(disk, forKey: key as NSString)
-            return disk
+        if let image = memory[key] { return image }
+        if let image = diskImages.object(forKey: key as NSString) { return image }
+        if let image = UIImage(contentsOfFile: Self.cacheURL(bundleID: bundleID,
+                                                              dark: dark).path(percentEncoded: false)) {
+            diskImages.setObject(image, forKey: key as NSString)
+            return image
         }
         return nil
     }
 
-    /// Renders both appearances of both built-in icons up front so the cells
-    /// usually have exact artwork by the time they appear.
+    /// Loads light then dark for each app in one task. Existing disk variants
+    /// are used instead of being regenerated on every launch.
     func prewarm() {
+        var needed: [(bundleID: String, dark: Bool, key: String)] = []
         for bundleID in [Self.preferences, Self.appStore] {
-            request(bundleID: bundleID, dark: false)
-            request(bundleID: bundleID, dark: true)
+            for dark in [false, true] {
+                let key = Self.cacheKey(bundleID: bundleID, dark: dark)
+                guard cached(bundleID: bundleID, dark: dark) == nil,
+                      !generating.contains(key) else { continue }
+                generating.insert(key)
+                needed.append((bundleID, dark, key))
+            }
         }
+        startRender(needed)
     }
 
-    /// Starts a render for `bundleID`/`dark` if it is not cached or running.
     func request(bundleID: String, dark: Bool) {
         let key = Self.cacheKey(bundleID: bundleID, dark: dark)
-        guard memory[key] == nil, !generating.contains(key) else {
-            return
-        }
+        guard cached(bundleID: bundleID, dark: dark) == nil,
+              !generating.contains(key) else { return }
         generating.insert(key)
+        startRender([(bundleID, dark, key)])
+    }
 
+    private func startRender(_ requests: [(bundleID: String, dark: Bool, key: String)]) {
+        guard !requests.isEmpty else { return }
         Task.detached(priority: .userInitiated) {
-            var rendered: UIImage?
-            // Retry: early after launch the icon daemon/XPC can answer with a
-            // placeholder or fail its content check.
-            for attempt in 0..<3 {
-                if let image = Self.draw(bundleID: bundleID, dark: dark),
-                   image.size.width >= 40 {
-                    rendered = image
-                    break
+            for entry in requests {
+                var rendered: UIImage?
+                // The icon daemon can be unavailable immediately after launch.
+                // Retries remain sequential; no failed/placeholder result is saved.
+                for _ in 0..<3 {
+                    if let image = Self.draw(bundleID: entry.bundleID, dark: entry.dark),
+                       image.size.width >= 40 {
+                        rendered = image
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(900))
                 }
-                try? await Task.sleep(for: .milliseconds(900))
-            }
-
-            await MainActor.run {
-                self.generating.remove(key)
-                guard let rendered else { return }
-                self.memory[key] = rendered
-                self.diskImages.setObject(rendered, forKey: key as NSString)
-                Self.persist(rendered, bundleID: bundleID, dark: dark)
+                await MainActor.run {
+                    self.generating.remove(entry.key)
+                    guard let rendered else { return }
+                    self.memory[entry.key] = rendered
+                    self.diskImages.setObject(rendered, forKey: entry.key as NSString)
+                    Self.persist(rendered, bundleID: entry.bundleID, dark: entry.dark)
+                }
             }
         }
     }
 
-    /// One render with the trait collection pinned to the requested style so
-    /// both IconServices and any trait-based fallback resolve that appearance.
+    /// No `performAsCurrent`: zContainer asks ISImageDescriptor for the style
+    /// directly. Pinning UIKit's current traits is not part of that route.
     nonisolated private static func draw(bundleID: String, dark: Bool) -> UIImage? {
-        let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-        var image: UIImage?
-        traits.performAsCurrent {
-            image = UIImage.systemAppIcon(forBundleIdentifier: bundleID, dark: dark)
+        homeSystemIconRenderQueue.sync {
+            UIImage.systemAppIcon(forBundleIdentifier: bundleID, dark: dark)
         }
-        return image
     }
 
     nonisolated private static func persist(_ image: UIImage, bundleID: String, dark: Bool) {
@@ -129,9 +121,8 @@ final class HomeSystemAppIcons {
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let version = "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)"
         let safeID = bundleID.replacingOccurrences(of: ".", with: "-")
-        // v4: per-requested-appearance keys. v3 filed by measured luminance
-        // and could collapse the close-valued iOS 27 tiles onto one style.
-        return "SysIcon4-\(safeID)-\(version)-\(dark ? "dark" : "light")"
+        // v5 discards v4 files made by concurrent/trait-pinned generation.
+        return "SysIcon5-\(safeID)-\(version)-\(dark ? "dark" : "light")"
     }
 
     nonisolated private static func cacheURL(bundleID: String, dark: Bool) -> URL {
@@ -140,6 +131,6 @@ final class HomeSystemAppIcons {
         let safeID = bundleID.replacingOccurrences(of: ".", with: "-")
         return URL.cachesDirectory
             .appending(path: "HomeScreen", directoryHint: .isDirectory)
-            .appending(path: "SysIcon4-\(safeID)-\(version)-\(dark ? "dark" : "light").png")
+            .appending(path: "SysIcon5-\(safeID)-\(version)-\(dark ? "dark" : "light").png")
     }
 }
