@@ -188,7 +188,8 @@ struct HomePresentedScreenView: View {
             rightEdgeProgress = 1
         }
         HomeWallpaperLayer.shared.setScreenZoom(progress: 0, animated: true, duration: 0.30)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.29) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.29))
             guard isRightEdgeDismissing else { return }
             // The screen already sits exactly on its icon, so hand it over
             // without playing a second dismissal animation behind it.
