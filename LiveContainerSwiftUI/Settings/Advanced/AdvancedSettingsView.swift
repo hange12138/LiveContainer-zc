@@ -138,5 +138,25 @@ struct AdvancedSettingsView: View {
         }
         .navigationTitle("zc.settings.advanced".loc)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { reconcileSelectedEmulator(sharedModel.arm32EmuApps) }
+        .onReceive(sharedModel.$arm32EmuApps) { reconcileSelectedEmulator($0) }
+    }
+
+    /// Picks a sensible default translation layer instead of showing "None"
+    /// when the user has never chosen one and an emulator is installed. A
+    /// manual "None" choice is stored as an empty string and is not overridden;
+    /// a selected emulator that was since deleted falls back to the first one.
+    private func reconcileSelectedEmulator(_ emulators: [LCAppModel]) {
+        let paths = emulators.compactMap { $0.appInfo.relativeBundlePath }
+        let defaults = LCUtils.appGroupUserDefault
+
+        if selected32BitEmulator.isEmpty {
+            guard defaults.object(forKey: "LCSelected32BitEmulator") == nil else { return }
+            if let first = paths.first {
+                selected32BitEmulator = first
+            }
+        } else if !paths.contains(selected32BitEmulator) {
+            selected32BitEmulator = paths.first ?? ""
+        }
     }
 }

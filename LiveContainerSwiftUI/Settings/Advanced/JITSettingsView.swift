@@ -13,10 +13,23 @@ struct JITSettingsView: View {
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) private var serverAddress = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) private var deviceUDID = ""
 
+    /// Picker binding that never carries a tag absent from `selectable`
+    /// (a legacy Zeus value or an unrecognized future raw value), which is
+    /// what made a selection look like it "didn't stick".
+    private var selection: Binding<JITEnablerType> {
+        Binding {
+            JITEnablerType.selectable.contains(enabler) ? enabler : .fallback
+        } set: { newValue in
+            enabler = newValue
+        }
+    }
+
+    private var current: JITEnablerType { selection.wrappedValue }
+
     var body: some View {
         List {
             Section {
-                Picker("lc.settings.jitEnabler".loc, selection: $enabler) {
+                Picker("lc.settings.jitEnabler".loc, selection: selection) {
                     ForEach(JITEnablerType.selectable) { type in
                         Text(type.displayName)
                             .tag(type)
@@ -31,17 +44,17 @@ struct JITSettingsView: View {
                 Text("lc.settings.JitDesc".loc)
             }
 
-            if enabler.needsServerAddress {
+            if current.needsServerAddress {
                 Section {
                     LabeledContent("lc.settings.JitAddress".loc) {
-                        TextField("lc.settings.JitAddress".loc, text: $serverAddress, prompt: Text(verbatim: enabler.addressPlaceholder))
+                        TextField("lc.settings.JitAddress".loc, text: $serverAddress, prompt: Text(verbatim: current.addressPlaceholder))
                             .multilineTextAlignment(.trailing)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
 
-                    if enabler == .SideJITServer {
+                    if current == .SideJITServer {
                         LabeledContent("lc.settings.JitUDID".loc) {
                             TextField("lc.settings.JitUDID".loc, text: $deviceUDID)
                                 .multilineTextAlignment(.trailing)

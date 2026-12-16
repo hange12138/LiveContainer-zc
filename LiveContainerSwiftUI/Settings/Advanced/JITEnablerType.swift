@@ -5,18 +5,17 @@
 
 import Foundation
 
-/// The tool that enables JIT for apps that need it, which Settings > Advanced
-/// > JIT chooses: Zeus unless another was chosen. The raw values are saved as
-/// LCJITEnablerType in the app group's defaults, so they never change.
+/// The tool that enables JIT for apps that need it. The raw values are saved
+/// as LCJITEnablerType in the app group's defaults and match upstream
+/// LiveContainer exactly, including SideStore at 4 and the legacy Zeus 7.
 enum JITEnablerType: Int, CaseIterable, Identifiable {
-    /// Zeus, which starts zContainer with JIT through the iPhone's own
-    /// services, as it starts its own apps with JIT, with nothing else to
-    /// install.
+    /// Legacy Zeus value, kept only so an old saved choice still decodes.
     case Zeus = 7
     case SideJITServer = 0
     case StikJIT = 1
     case JITStreamerEBLegacy = 2
     case StikJITLC = 3
+    case SideStore = 4
     case StosDebug = 5
     case StosDebugLC = 6
 
@@ -29,19 +28,22 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
     /// through it, so it isn't a choice.
     static let selectable: [JITEnablerType] = allCases.filter { $0 != .Zeus }
 
-    /// The tool used when none was chosen, and when Zeus was chosen before
-    /// Zeus was dropped.
-    static let fallback: JITEnablerType = .StikJIT
+    /// Upstream LiveContainer's default JIT enabler.
+    static let fallback: JITEnablerType = .SideJITServer
 
-    /// The tool set in Settings, or StikDebug when none was chosen, or when
-    /// what was chosen was Zeus.
-    static var current: JITEnablerType {
+    /// The raw value actually saved, before any UI normalization.
+    static var stored: JITEnablerType? {
         let defaults = LCUtils.appGroupUserDefault
-        guard defaults.object(forKey: storageKey) != nil else {
-            return fallback
-        }
-        let chosen = JITEnablerType(rawValue: defaults.integer(forKey: storageKey)) ?? fallback
-        return chosen == .Zeus ? fallback : chosen
+        guard defaults.object(forKey: storageKey) != nil else { return nil }
+        return JITEnablerType(rawValue: defaults.integer(forKey: storageKey))
+    }
+
+    /// The tool set in Settings. Matches upstream's default (SideJITServer)
+    /// when nothing was chosen, and normalizes a removed/unknown choice
+    /// (legacy Zeus, a future raw value) so Picker always has a valid tag.
+    static var current: JITEnablerType {
+        guard let chosen = stored else { return fallback }
+        return selectable.contains(chosen) ? chosen : fallback
     }
 
     /// The app group defaults key the choice is saved under.
@@ -55,6 +57,7 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
         case .StikJITLC: "StikDebug (Another zContainer/Multitask)"
         case .StosDebug: "StosDebug"
         case .StosDebugLC: "StosDebug (Another zContainer/Multitask)"
+        case .SideStore: "SideStore"
         case .JITStreamerEBLegacy: "JitStreamer-EB (Relaunch)"
         case .SideJITServer: "SideJITServer/JITStreamer 2.0"
         }
