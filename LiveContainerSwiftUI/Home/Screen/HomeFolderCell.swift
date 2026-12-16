@@ -20,10 +20,6 @@ struct HomeFolderTileGeometry {
     let spacing: Double
     /// One quadrant's side.
     let quadrant: Double
-    /// The small icons of the cluster, and how far apart they are.
-    let clusterMini: Double
-    let clusterSpacing: Double
-
     init(size: CGSize) {
         width = size.width
         height = size.height
@@ -31,8 +27,6 @@ struct HomeFolderTileGeometry {
         insetY = size.height * 0.115
         spacing = size.width * 0.1
         quadrant = (size.width - insetX * 2 - spacing) / 2
-        clusterSpacing = quadrant * 0.08
-        clusterMini = (quadrant - clusterSpacing) / 2
     }
 
     /// The rect of the quadrant at `index`, in the tile's coordinates.
@@ -45,16 +39,6 @@ struct HomeFolderTileGeometry {
         )
     }
 
-    /// The rect of the cluster's small icon at `index`, in the tile's
-    /// coordinates.
-    func cluster(_ index: Int) -> CGRect {
-        CGRect(
-            x: insetX + quadrant + spacing + Double(index % 2) * (clusterMini + clusterSpacing),
-            y: insetY + quadrant + spacing + Double(index / 2) * (clusterMini + clusterSpacing),
-            width: clusterMini,
-            height: clusterMini
-        )
-    }
 }
 
 /// A folder drawn large, over four icons' places, as the old app draws its 2x2
@@ -118,12 +102,6 @@ struct HomeFolderCell: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         content(shown: shown, radius: radius)
-            // The over-shape stretch deforms only the glass and its icons,
-            // pinned to the top leading corner. It is applied BEFORE the
-            // badge, handle and name overlays, so those don't stretch and
-            // wobble with the spring (the minus badge used to shake while a
-            // shrunk folder settled).
-            .scaleEffect(x: 1 + stretch.width, y: 1 + stretch.height, anchor: .topLeading)
             // An open folder's tile steps aside for its panel, while the name
             // stays where it is under it.
             .opacity(isOpenFolder ? 0 : 1)
@@ -150,8 +128,8 @@ struct HomeFolderCell: View {
             // drag gesture, so touching them isn't taken for a drag.
             .overlay(alignment: .topLeading) {
                 if model.isEditing && !isLifted {
-                    HomeWidgetResizeHandle(size: shown, cornerRadius: radius) { finger, start in
-                        model.folderResizeChanged(item, finger: finger, start: start)
+                    HomeWidgetResizeHandle(size: shown, cornerRadius: radius) { finger, _ in
+                        model.folderResizeChanged(item, finger: finger)
                     } onEnd: {
                         model.folderResizeEnded(item)
                     }
@@ -162,17 +140,28 @@ struct HomeFolderCell: View {
                         .position(x: HomeWidgetDesign.minusBadgeInset, y: HomeWidgetDesign.minusBadgeInset)
                 }
             }
+            // Past the largest shape the stretch deforms the whole tile with
+            // its corner handle and minus badge, pinned to the top leading
+            // corner, so the handle travels with the pulled corner instead of
+            // staying at the unstretched size.
+            .scaleEffect(x: 1 + stretch.width, y: 1 + stretch.height, anchor: .topLeading)
             // Under the tile, as far below it as an icon's name is, without
             // making the tile taller than its frame: the page centres a large
-            // folder on the four places it takes.
+            // folder on the four places it takes. The name shifts with the
+            // stretched tile's bottom edge and center but its text keeps its
+            // normal size.
             .overlay(alignment: .top) {
                 HomeIconLabel(title: folder?.name ?? "")
                     .frame(width: shown.width, height: HomeDesign.labelLineHeight)
-                    .offset(y: shown.height + HomeDesign.labelSpacing)
+                    .offset(
+                        x: shown.width * stretch.width / 2,
+                        y: shown.height * (1 + stretch.height) + HomeDesign.labelSpacing
+                    )
                     .accessibilityHidden(true)
             }
             .homeJiggle(
-                isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && !isResizing,
+                isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted
+                    && !model.isResizingFolder(item),
                 seed: jiggleSeed
             )
             .opacity(isLifted ? 0 : 1)
@@ -280,7 +269,13 @@ struct HomeFolderCell: View {
                     // Each icon springs to the place it takes at the size the
                     // tile has, as a folder's icons do when it opens or
                     // closes, rather than being dragged along by the finger.
-                    .animation(HomeWidgetDesign.folderResizeTracking, value: icon.rect)
+                    // During release the settle spring drives the whole tile
+                    // (including these rects); don't layer a second, bouncier
+                    // spring on each icon there, which made small icons and
+                    // the badge shimmer as a large folder shrank back.
+                    .animation(model.folderResize?.isSettling == true
+                               ? nil : HomeWidgetDesign.folderResizeTracking,
+                               value: icon.rect)
             }
         }
         .frame(width: shown.width, height: shown.height, alignment: .topLeading)
@@ -321,17 +316,30 @@ struct HomeFolderCell: View {
                     opensFolder: place.opensFolder,
                     opacity: 1
                 ))
-            } else {
+            } else if small.indices.contains(index) {
                 // An icon the tile has no place for moves into the last place
                 // as the tile grows, and fades out there rather than where it
                 // started, so it reads as joining the cluster; shrinking, it
-                // comes back out of it.
+                // comes back out of it into its small-grid cell.
                 let target = table.overflowRect(at: index, among: places) ?? from
                 drawn.append(DrawnIcon(
                     item: item,
                     rect: mix(from, target, progress),
                     opensFolder: true,
                     opacity: max(1 - progress * 1.6, 0),
+                    isLeaving: true
+                ))
+            } else {
+                // A small folder only shows its first nine icons: icons past
+                // the grid must stay hidden at the icon size instead of
+                // piling up in its last cell while the large tile shrinks.
+                let target = table.overflowRect(at: index, among: places)
+                    ?? small.last ?? places.last?.rect ?? .zero
+                drawn.append(DrawnIcon(
+                    item: item,
+                    rect: mix(small.last ?? from, target, progress),
+                    opensFolder: true,
+                    opacity: 0,
                     isLeaving: true
                 ))
             }

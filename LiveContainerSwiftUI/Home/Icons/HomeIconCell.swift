@@ -81,7 +81,8 @@ struct HomeIconCell: View {
                 metrics: metrics,
                 showsLabel: showsLabel,
                 darkModeIcon: darkModeIcon,
-                zoomNamespace: zoomSourceNamespace
+                zoomNamespace: zoomSourceNamespace,
+                hidesFolderTile: isOpenFolder
             )
             .scaleEffect(mergeScale(isMergeTarget), anchor: iconAnchor)
             .background(alignment: .top) {
@@ -137,8 +138,8 @@ struct HomeIconCell: View {
             if model.isEditing && item.isFolder && !isLifted {
                 let side = metrics.iconSize
                 HomeWidgetResizeHandle(size: CGSize(width: side, height: side),
-                                       cornerRadius: metrics.iconCornerRadius) { finger, start in
-                    model.folderResizeChanged(item, finger: finger, start: start)
+                                       cornerRadius: metrics.iconCornerRadius) { finger, _ in
+                    model.folderResizeChanged(item, finger: finger)
                 } onEnd: {
                     model.folderResizeEnded(item)
                 }
@@ -155,7 +156,9 @@ struct HomeIconCell: View {
             }
         }
         .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor)
-        .opacity(isLifted || isOpenFolder ? 0 : 1)
+        // An open folder's icon hides, but its desktop name stays put; the
+        // folder's tile only hides its own artwork in HomeFolderIcon.
+        .opacity(isLifted ? 0 : 1)
         // HomeLiftedIcon's copy takes the icon's place in the same spot and
         // look, and an open folder's view zooms out of its icon and back into
         // it, so the icon hides and comes back at once, with no fade.

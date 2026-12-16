@@ -15,7 +15,7 @@ extension HomeScreenModel {
     /// tile. The icons after it make room at the shape it's heading for, as
     /// they do for a widget. Nothing is saved until it's let go, and one
     /// folder is resized at a time.
-    func folderResizeChanged(_ item: HomeItem, finger: CGPoint, start: CGPoint) {
+    func folderResizeChanged(_ item: HomeItem, finger: CGPoint) {
         guard isEditing, drag == nil, let metrics, case .folder(let id) = item,
               let folder = layout.folders[id], case .page(let page, let index)? = layout.slot(of: item) else {
             return
@@ -33,7 +33,7 @@ extension HomeScreenModel {
         if folderResize == nil {
             let frames = folderFrames(ofPage: page, index: index, folder: folder, on: metrics)
             guard let resize = HomeFolderResize(item: item, id: id, folder: folder, frames: frames,
-                                               iconSize: metrics.iconSize, start: start) else {
+                                               iconSize: metrics.iconSize) else {
                 return
             }
             folderResize = resize
@@ -160,34 +160,6 @@ extension HomeScreenModel {
         return layout.folders[id]?.resolvedShape == .large
     }
 
-    /// How a folder being resized is drawn: the face it was picked up at, the
-    /// one it's going to, how far its corner has come between them, and the
-    /// shape it shows at now.
-    struct HomeFolderMorphState: Equatable {
-        let from: CGSize
-        let to: CGSize
-        let fromIsLarge: Bool
-        let progress: Double
-        let shown: CGSize
-    }
-
-    /// The morph of a folder's tile while its corner is dragged, or nil for a
-    /// folder that isn't being resized.
-    func folderMorph(_ item: HomeItem) -> HomeFolderMorphState? {
-        guard let resize = folderResize, resize.item == item else {
-            return nil
-        }
-        let from = resize.frames[resize.originalShape] ?? resize.frame
-        let to = resize.frames[resize.shape] ?? resize.frame
-        let span = to.width - from.width
-        let progress = span == 0 ? 1 : min(max((resize.frame.width - from.width) / span, 0), 1)
-        return HomeFolderMorphState(
-            from: from.size, to: to.size,
-            fromIsLarge: resize.originalShape.isLarge,
-            progress: progress, shown: resize.frame.size
-        )
-    }
-
     /// The shape a folder's tile is drawn at now, and how far it has come
     /// from an icon to that shape, for its icons to rearrange as it grows and
     /// shrinks.
@@ -264,26 +236,6 @@ extension HomeScreenModel {
             return CGSize(width: 0, height: 0)
         }
         return CGSize(width: resize.stretchX, height: resize.stretchY)
-    }
-
-    /// The width the large tile of `item` takes while its corner is dragged,
-    /// or nil when it isn't being resized.
-    func folderLargeSide(_ item: HomeItem) -> Double? {
-        guard let resize = folderResize, resize.item == item else {
-            return nil
-        }
-        return (resize.frames[.large] ?? resize.frame).width
-    }
-
-    /// How far a small folder has grown while its handle is dragged, as a
-    /// share of an icon: the icon that stands in for it grows towards the
-    /// large tile with the finger, as the folder's corner does.
-    func folderGrowScale(_ item: HomeItem) -> Double {
-        guard let resize = folderResize, resize.item == item, resize.originalShape == .icon else {
-            return 1
-        }
-        let side = metrics?.iconSize ?? 60
-        return max(resize.frame.width / max(side, 1), 1)
     }
 
     /// Whether the folder `item` is drawn as a tile, rather than as an icon:

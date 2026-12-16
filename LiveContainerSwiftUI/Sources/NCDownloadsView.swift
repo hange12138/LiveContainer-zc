@@ -23,6 +23,7 @@ struct NCDownloadsSegment: View {
     @State private var packages: [NCDownloadedPackage] = []
     @State private var installingID: String?
     @State private var sourceStore = NCSourceStore.shared
+    @State private var showDeleteAllConfirm = false
 
     var body: some View {
         List {
@@ -42,6 +43,21 @@ struct NCDownloadsSegment: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else {
+                if packages.count > 1 {
+                    Button {
+                        showDeleteAllConfirm = true
+                    } label: {
+                        Text("nc.downloads.deleteAll".loc)
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .modifier(SourceGlassCapsuleButton())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
                 ForEach(packages) { package in
                     row(package)
                         // Card spacing/insets like the software segment, with
@@ -61,17 +77,37 @@ struct NCDownloadsSegment: View {
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
         .task { reload() }
+        .alert("nc.downloads.deleteAll".loc, isPresented: $showDeleteAllConfirm) {
+            Button("lc.common.cancel".loc, role: .cancel) { }
+            Button("nc.downloads.deleteAll".loc, role: .destructive, action: deleteAll)
+        } message: {
+            Text("nc.downloads.deleteAllMessage".loc)
+        }
+    }
+
+    /// Removes every saved package, sparing one that is installing right now
+    /// so its file does not vanish under the active install.
+    private func deleteAll() {
+        let spared = installingID
+        let removed = packages.filter { $0.id != spared }
+        for package in removed {
+            NCDownloadedPackages.delete(package)
+        }
+        withAnimation(.default) {
+            packages.removeAll { $0.id != spared }
+        }
+        onCountChange(packages.count)
     }
 
     private func row(_ package: NCDownloadedPackage) -> some View {
-        HStack(spacing: 12) {
-            NCSourceAppIcon(url: sourceIconURL(for: package), size: 46)
+        HStack(spacing: 13) {
+            NCSourceAppIcon(url: sourceIconURL(for: package), size: 52)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(package.appName)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                HStack(spacing: 6) {
+                    .font(.headline)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
                     if let version = package.version, !version.isEmpty {
                         Text(version)
                     }
@@ -80,31 +116,36 @@ struct NCDownloadsSegment: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
             if installingID == package.id {
                 NCInstallProgressRing(download: coordinator.downloadHelper)
-                    .frame(minWidth: 56)
+                    .frame(width: 36, height: 36)
+                    .frame(width: 80, alignment: .trailing)
             } else {
                 Button {
                     install(package)
                 } label: {
                     Text("nc.downloads.install".loc)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 20)
+                        .frame(height: 38)
+                        .background(Capsule().fill(AppAccent.color))
+                        .foregroundStyle(Color.white)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .frame(width: 80, alignment: .trailing)
             }
         }
-        .padding(15)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemGroupedBackground))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func deletePackages(at offsets: IndexSet) {
@@ -137,5 +178,21 @@ struct NCDownloadsSegment: View {
     private func sourceIconURL(for package: NCDownloadedPackage) -> URL? {
         guard let bundleID = package.bundleID else { return nil }
         return sourceStore.allApps.first { $0.app.bundleIdentifier == bundleID }?.app.iconURL
+    }
+}
+
+
+/// Full-width capsule used by the Updates and Downloads pages for their
+/// one-tap bulk action: Liquid Glass on iOS 26+, a filled capsule before.
+struct SourceGlassCapsuleButton: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            content
+                .glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content
+                .foregroundStyle(Color.white)
+                .background(Capsule().fill(AppAccent.color))
+        }
     }
 }

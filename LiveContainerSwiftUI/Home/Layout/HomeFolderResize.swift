@@ -23,10 +23,6 @@ struct HomeFolderResize: Equatable {
     /// One icon's side: the finger passes most of one to take the place
     /// beside it.
     let iconSize: Double
-    /// Its corner radius, the same at every shape.
-    let cornerRadius: Double
-    /// Where the finger first touched, on the page.
-    let start: CGPoint
     /// The shape it takes as the finger has it.
     var shape: HomeFolderShape
     /// Its frame on the page, following the finger.
@@ -39,18 +35,13 @@ struct HomeFolderResize: Equatable {
     var stretchX: Double = 0
     var stretchY: Double = 0
 
-    /// Whether it takes more than an icon's place as the finger has it.
-    var isLarge: Bool {
-        shape.isLarge
-    }
-
     /// How much of the place beside it the finger passes before the tile
     /// takes that place, so it doesn't flicker between shapes under one
     /// finger.
     static let reachFraction = 1.35
 
     init?(item: HomeItem, id: String, folder: HomeFolder, frames: [HomeFolderShape: CGRect],
-          iconSize: Double, start: CGPoint) {
+          iconSize: Double) {
         let shape = folder.resolvedShape
         guard let frame = frames[shape] ?? frames[.icon], frame.width > 0, frame.height > 0 else {
             return nil
@@ -61,8 +52,6 @@ struct HomeFolderResize: Equatable {
         origin = frames[.icon]?.origin ?? frame.origin
         self.frames = frames
         self.iconSize = iconSize
-        cornerRadius = min(frame.width, frame.height) * HomeDesign.iconCornerFraction
-        self.start = start
         self.shape = shape
         self.frame = frame
     }

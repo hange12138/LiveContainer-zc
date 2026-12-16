@@ -179,8 +179,10 @@ enum HomeWidgetDesign {
     static let resizeSettle = Animation.spring(response: 0.531, dampingFraction: 0.845)
     /// A folder's corner follows the finger with a bounce, as the old app's
     /// does, and springs into the size it was let go at.
-    static let folderResizeTracking = Animation.spring(response: 0.26, dampingFraction: 0.68)
-    static let folderResizeSettle = Animation.spring(response: 0.46, dampingFraction: 0.74)
+    // Less bounce than before so icons re-slotting during a corner drag
+    // travel smoothly between shapes without ringing at every threshold.
+    static let folderResizeTracking = Animation.spring(response: 0.30, dampingFraction: 0.84)
+    static let folderResizeSettle = Animation.spring(response: 0.44, dampingFraction: 0.82)
 
     /// The width of each of the rim's two hairlines.
     static let rimLine = 0.5

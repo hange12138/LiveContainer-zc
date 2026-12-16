@@ -63,7 +63,12 @@ struct HomeFolderZoom: View {
                 .scaleEffect(isOut ? 1 : miniScale, anchor: iconAnchor)
                 // The icon being dragged keeps its place, empty: its copy is
                 // under the finger.
-                .opacity(item == model.drag?.item ? 0 : 1)
+                // Icons the tile cannot show while closed return to the
+                // bottom-right cluster and fade away there instead of
+                // stopping at full opacity where a sliver could peek out
+                // beside the tile.
+                .opacity(item == model.drag?.item ? 0
+                          : (startPlace.gathers && !isOut ? 0 : 1))
                 // Extra icons gather into the last cluster UNDER the icons
                 // already in it, rather than covering them as they disappear.
                 .zIndex(startPlace.gathers ? -1 : 0)

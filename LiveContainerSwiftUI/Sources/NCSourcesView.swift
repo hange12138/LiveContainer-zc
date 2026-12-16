@@ -466,6 +466,19 @@ struct NCSourcesView: View {
                 if updates.updates.isEmpty {
                     updatesEmpty
                 } else {
+                    if updates.updates.count > 1 {
+                        Button {
+                            updateAll()
+                        } label: {
+                            Text("lc.sources.updateAll %lld".localizeWithFormat(Int64(updates.updates.count)))
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 40)
+                                .modifier(SourceGlassCapsuleButton())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal)
+                    }
                     ForEach(updates.updates) { item in
                         updateCard(item)
                     }
@@ -577,6 +590,13 @@ struct NCSourcesView: View {
                 address: address,
                 policy: .sourceUpdate(bundleIdentifier: item.id)
             )
+        }
+    }
+
+    /// Starts every listed update at once; each row then shows its own ring.
+    private func updateAll() {
+        for item in updates.updates {
+            updateApp(item)
         }
     }
 

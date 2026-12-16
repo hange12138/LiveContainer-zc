@@ -24,6 +24,9 @@ struct HomeIconContent: View {
     /// The namespace screens zoom out of this icon in, or nil where none does,
     /// such as in search.
     var zoomNamespace: Namespace.ID?
+    /// Hides a folder's own tile while leaving its name on the Home Screen:
+    /// used when the folder is open and the desktop name must stay visible.
+    var hidesFolderTile = false
 
     @Environment(HomeScreenModel.self) private var model
 
@@ -44,7 +47,7 @@ struct HomeIconContent: View {
                     metrics: metrics,
                     showsLabel: showsLabel,
                     darkModeIcon: darkModeIcon,
-                    morph: model.folderMorph(item)
+                    hidesTile: hidesFolderTile
                 )
             case .widget:
                 // Widgets draw as HomeWidgetCell, not as icons.
