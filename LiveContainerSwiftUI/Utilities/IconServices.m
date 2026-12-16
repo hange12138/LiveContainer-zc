@@ -290,6 +290,75 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
     return image;
 }
 
+@interface LSApplicationProxy : NSObject
++ (instancetype)applicationProxyForIdentifier:(NSString*)identifier;
+- (NSURL*)bundleURL;
+- (NSData*)iconDataForVariant:(NSUInteger)variant;
+@end
+
+@interface UIImage (NCSystemAppIconPrivate)
++ (instancetype)_applicationIconImageForBundleIdentifier:(NSString*)bundleIdentifier format:(NSInteger)format scale:(CGFloat)scale;
+@end
+
+static int NCCompareLuminance(const void* a, const void* b) {
+    float x = *(const float*)a, y = *(const float*)b;
+    return (x > y) - (x < y);
+}
+
+/// Rejects the blank / black-bordered / monochrome placeholder variants
+/// IconServices can hand back for a system bundle it cannot resolve. Samples
+/// the image down to 32x32 and requires a solid centre plus a real spread of
+/// bright artwork over a dark ground (a gear on a tile, in either appearance).
+static BOOL NCSystemIconUsable(UIImage* image) {
+    CGImageRef cgImage = image.CGImage;
+    if(!cgImage || CGImageGetWidth(cgImage) < 40 || CGImageGetHeight(cgImage) < 40) {
+        return NO;
+    }
+    const size_t side = 32;
+    const size_t count = side * side;
+    uint8_t pixels[32 * 32 * 4] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+        pixels, side, side, 8, side * 4, colorSpace,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(colorSpace);
+    if(!context) {
+        return NO;
+    }
+    CGContextSetInterpolationQuality(context, kCGInterpolationMedium);
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), cgImage);
+    CGContextRelease(context);
+
+    float centerAlpha = 0;
+    for(size_t y = side / 2 - 1; y <= side / 2; y++) {
+        for(size_t x = side / 2 - 1; x <= side / 2; x++) {
+            centerAlpha += pixels[(y * side + x) * 4 + 3] / 255.0f;
+        }
+    }
+    if(centerAlpha / 4 <= 0.95f) {
+        return NO;
+    }
+
+    float luminance[32 * 32];
+    size_t bright = 0, dark = 0;
+    for(size_t i = 0; i < count; i++) {
+        const uint8_t* pixel = pixels + i * 4;
+        float value = (0.2126f * pixel[0] + 0.7152f * pixel[1]
+                       + 0.0722f * pixel[2]) / 255.0f;
+        luminance[i] = value;
+        if(value > 0.65f) bright++;
+        if(value < 0.45f) dark++;
+    }
+    qsort(luminance, count, sizeof(float), NCCompareLuminance);
+    float p5 = luminance[(size_t)(0.05 * (count - 1))];
+    float p95 = luminance[(size_t)(0.95 * (count - 1))];
+    float brightFraction = (float)bright / count;
+    float darkFraction = (float)dark / count;
+    return p95 - p5 > 0.35f
+        && brightFraction >= 0.02f && brightFraction <= 0.70f
+        && darkFraction > 0.05f;
+}
+
 @implementation UIImage(LiveContainer)
 + (instancetype)graphicIconOfType:(NSString *)type size:(CGFloat)size dark:(BOOL)dark {
     if(!dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_LAZY|RTLD_GLOBAL)) {
@@ -322,6 +391,13 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
 }
 
 + (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder {
+    return [self generateIconForBundleURL:url style:style hasBorder:hasBorder specialIconOptions:2];
+}
+
++ (instancetype)generateIconForBundleURL:(NSURL*)url
+                                   style:(GeneratedIconStyle)style
+                               hasBorder:(BOOL)hasBorder
+                      specialIconOptions:(NSUInteger)specialIconOptions {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         iconsNeedToGenerateOriginalIcon = [NSMutableSet new];
@@ -371,7 +447,7 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
             // 0 = normal, 2 = tinted mode, 3 = liquid glass (gray scale)
             descriptor.appearanceVariant = 0;
         }
-        descriptor.specialIconOptions = 2;
+        descriptor.specialIconOptions = specialIconOptions;
     }
     
     descriptor.drawBorder = hasBorder;
@@ -388,7 +464,87 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
         [iconsNeedToGenerateOriginalIcon removeObject:icon];
     }
 
+    if(!imageRef) {
+        return nil;
+    }
     return [UIImage imageWithCGImage:imageRef];
+}
+
+/// The current system artwork for a built-in app (Settings, App Store),
+/// resolved by IconServices / LaunchServices rather than from this sandbox.
+/// Every route is content-checked so an old, bordered or monochrome variant
+/// can never stand in for the real tile; nil lets the SwiftUI drawing show.
++ (instancetype)systemAppIconForBundleIdentifier:(NSString*)bundleIdentifier dark:(BOOL)dark {
+    if(dark) {
+        if(@available(iOS 18.0, *)) {
+        } else {
+            return nil;
+        }
+    }
+    GeneratedIconStyle style = dark ? Dark : Light;
+
+#if !TARGET_OS_SIMULATOR
+    if([bundleIdentifier isEqualToString:@"com.apple.Preferences"]) {
+        @try {
+            NSURL* app = [NSURL fileURLWithPath:@"/Applications/Preferences.app" isDirectory:YES];
+            UIImage* image = [UIImage generateIconForBundleURL:app
+                                                         style:style
+                                                     hasBorder:YES
+                                            specialIconOptions:0];
+            if(NCSystemIconUsable(image)) {
+                return image;
+            }
+        } @catch(NSException* exception) {
+        }
+    }
+#endif
+
+    LSApplicationProxy* proxy = nil;
+    @try {
+        if(PrivClass(LSApplicationProxy)) {
+            dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY|RTLD_GLOBAL);
+            Class proxyClass = PrivClass(LSApplicationProxy);
+            if([proxyClass respondsToSelector:@selector(applicationProxyForIdentifier:)]) {
+                proxy = [proxyClass applicationProxyForIdentifier:bundleIdentifier];
+                NSURL* bundleURL = [proxy respondsToSelector:@selector(bundleURL)] ? [proxy bundleURL] : nil;
+                if(bundleURL) {
+                    UIImage* image = [UIImage generateIconForBundleURL:bundleURL
+                                                                 style:style
+                                                             hasBorder:YES
+                                                    specialIconOptions:0];
+                    if(NCSystemIconUsable(image)) {
+                        return image;
+                    }
+                }
+            }
+        }
+    } @catch(NSException* exception) {
+    }
+
+    if(!dark) {
+        @try {
+            if([proxy respondsToSelector:@selector(iconDataForVariant:)]) {
+                NSData* data = [proxy iconDataForVariant:2];
+                UIImage* image = data ? [UIImage imageWithData:data] : nil;
+                if(NCSystemIconUsable(image)) {
+                    return image;
+                }
+            }
+        } @catch(NSException* exception) {
+        }
+        @try {
+            if([UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
+                UIImage* image = [UIImage _applicationIconImageForBundleIdentifier:bundleIdentifier
+                                                                             format:2
+                                                                              scale:UIScreen.mainScreen.scale];
+                if(NCSystemIconUsable(image)) {
+                    return image;
+                }
+            }
+        } @catch(NSException* exception) {
+        }
+    }
+    return nil;
 }
 
 @end

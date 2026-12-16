@@ -27,10 +27,17 @@ struct NCSourceManageView: View {
                     } else {
                         ForEach(store.entries) { entry in
                             row(entry)
+                                // Native swipe-to-delete with the full
+                                // "Remove Source" title instead of the system
+                                // default two-character "Delete".
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        remove(entry)
+                                    } label: {
+                                        Label("lc.sources.removeSource".loc, systemImage: "trash")
+                                    }
+                                }
                         }
-                        // Native swipe-to-delete, the same red Delete action and
-                        // row removal animation the Tweaks module list uses.
-                        .onDelete(perform: removeSources)
                     }
                 } header: {
                     Text("nc.sources.manage.current".loc + " (\(store.entries.count))")
@@ -79,12 +86,10 @@ struct NCSourceManageView: View {
         }
     }
 
-    /// Remove the chosen sources; the List animates the rows out natively.
-    private func removeSources(at offsets: IndexSet) {
+    /// Remove one source; the List animates the row out natively.
+    private func remove(_ entry: NCSourceStore.Entry) {
         withAnimation(.default) {
-            for index in offsets {
-                store.remove(store.entries[index])
-            }
+            store.remove(entry)
         }
     }
 

@@ -1,90 +1,98 @@
 //
-//  HomeSystemSettingsIcon.swift
+//  HomeSystemAppIcon.swift
 //  LiveContainerSwiftUI
+//
+//  The device's own Home Screen artwork for built-in entries — Settings
+//  (com.apple.Preferences) and the App Store-style Sources entry
+//  (com.apple.AppStore) — drawn by IconServices through
+//  `UIImage.systemAppIconForBundleIdentifier`. That route asks the system
+//  daemon for the current iOS artwork at runtime, so the icons match the
+//  device exactly and the bundle carries no Apple artwork.
+//
+//  Each appearance is cached in Caches per iOS build. Until a usable image is
+//  ready, or where IconServices cannot resolve the system app, the artwork
+//  views fall back to their own SwiftUI drawing.
 //
 
 import SwiftUI
 import UIKit
 
-/// The iOS Settings app's own Home Screen icon, light and dark, which the Home
-/// Screen shows for zContainer's Settings. IconServices draws it from the
-/// Settings app on the device, as it draws the apps' icons, so it is always
-/// the system's current icon and zContainer carries none of Apple's artwork.
-/// The icons are kept in Caches, for each iOS version, so later launches show
-/// them at once. Until they're ready, or where the Settings app can't be
-/// read, HomeSettingsArtwork draws a stand-in.
 @MainActor
 @Observable
-final class HomeSystemSettingsIcon {
-    static let shared = HomeSystemSettingsIcon()
+final class HomeSystemAppIcons {
+    static let shared = HomeSystemAppIcons()
 
-    private var light: UIImage?
-    private var dark: UIImage?
-    @ObservationIgnored private var hasStartedLoading = false
+    static let preferences = "com.apple.Preferences"
+    static let appStore = "com.apple.AppStore"
 
-    /// The icon in its light or dark version, or nil while it isn't ready.
-    func image(isDark: Bool) -> UIImage? {
-        isDark ? dark : light
+    private var memory: [String: UIImage] = [:]
+    @ObservationIgnored private var requested = Set<String>()
+
+    /// The system icon for `bundleID` in the requested appearance, from memory
+    /// or the on-disk cache; nil while it is being generated or unavailable.
+    func image(bundleID: String, dark: Bool) -> UIImage? {
+        let key = cacheKey(bundleID: bundleID, dark: dark)
+        if let cached = memory[key] {
+            return cached
+        }
+        let url = cacheURL(bundleID: bundleID, dark: dark)
+        if let disk = UIImage(contentsOfFile: url.path(percentEncoded: false)) {
+            memory[key] = disk
+            return disk
+        }
+        return nil
     }
 
-    /// Loads both versions, once: from Caches when they were drawn before,
-    /// otherwise drawn by IconServices off the main thread.
-    func load() {
-        guard !hasStartedLoading else {
+    /// Starts generating the icon once for this appearance. The result lands
+    /// in `memory` and the observing artwork views refresh.
+    func request(bundleID: String, dark: Bool) {
+        let key = cacheKey(bundleID: bundleID, dark: dark)
+        guard !requested.contains(key), memory[key] == nil else {
             return
         }
-        hasStartedLoading = true
+        requested.insert(key)
         Task.detached(priority: .userInitiated) {
-            let light = Self.icon(isDark: false)
-            let dark = Self.icon(isDark: true)
-            await self.show(light: light, dark: dark)
+            var result = Self.generate(bundleID: bundleID, dark: dark)
+            if result == nil, dark {
+                // Before iOS 18 there is no dark variant; the light tile is
+                // the correct fallback rather than a drawn placeholder.
+                result = Self.generate(bundleID: bundleID, dark: false)
+            }
+            guard let result else { return }
+            Self.persist(result, bundleID: bundleID, dark: dark)
+            await MainActor.run {
+                self.memory[key] = result
+            }
         }
     }
 
-    private func show(light: UIImage?, dark: UIImage?) {
-        self.light = light
-        self.dark = dark
+    nonisolated private static func generate(bundleID: String, dark: Bool) -> UIImage? {
+        UIImage.systemAppIcon(forBundleIdentifier: bundleID, dark: dark)
     }
 
-    /// One version of the icon, from Caches or newly drawn and saved there.
-    nonisolated private static func icon(isDark: Bool) -> UIImage? {
-        let saved = cacheURL(isDark: isDark)
-        if let image = UIImage(contentsOfFile: saved.path(percentEncoded: false)) {
-            return image
-        }
-        guard let app = settingsAppURL,
-              FileManager.default.isReadableFile(atPath: app.appending(path: "Info.plist").path(percentEncoded: false)) else {
-            return nil
-        }
-        guard let image = UIImage.generateIcon(forBundleURL: app, style: isDark ? .Dark : .Light, hasBorder: false),
-              image.cgImage != nil, let png = image.pngData() else {
-            return nil
-        }
-        try? FileManager.default.createDirectory(at: saved.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? png.write(to: saved, options: .atomic)
-        return image
+    nonisolated private static func persist(_ image: UIImage, bundleID: String, dark: Bool) {
+        guard let png = image.pngData() else { return }
+        let url = cacheURL(bundleID: bundleID, dark: dark)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        try? png.write(to: url, options: .atomic)
     }
 
-    /// Where a version of the icon is kept. iOS updates can redesign the
-    /// icon, so each version of iOS gets its own.
-    nonisolated private static func cacheURL(isDark: Bool) -> URL {
+    private func cacheKey(bundleID: String, dark: Bool) -> String {
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let version = "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)"
-        return URL.cachesDirectory
-            .appending(path: "HomeScreen", directoryHint: .isDirectory)
-            .appending(path: "SettingsIcon-\(version)-\(isDark ? "dark" : "light").png")
+        let safeID = bundleID.replacingOccurrences(of: ".", with: "-")
+        // v2: the earlier generator used different options and could cache an
+        // old/monochrome variant; the key change discards those files.
+        return "SysIcon2-\(safeID)-\(version)-\(dark ? "dark" : "light")"
     }
 
-    /// The system's Settings app: in /Applications on a device, and in the
-    /// runtime's own /Applications in the Simulator.
-    nonisolated private static var settingsAppURL: URL? {
-        #if targetEnvironment(simulator)
-        guard let root = ProcessInfo.processInfo.environment["SIMULATOR_ROOT"] else {
-            return nil
-        }
-        return URL(fileURLWithPath: root).appending(path: "Applications/Preferences.app", directoryHint: .isDirectory)
-        #else
-        return URL(fileURLWithPath: "/Applications/Preferences.app", isDirectory: true)
-        #endif
+    nonisolated private static func cacheURL(bundleID: String, dark: Bool) -> URL {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let version = "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)"
+        let safeID = bundleID.replacingOccurrences(of: ".", with: "-")
+        return URL.cachesDirectory
+            .appending(path: "HomeScreen", directoryHint: .isDirectory)
+            .appending(path: "SysIcon2-\(safeID)-\(version)-\(dark ? "dark" : "light").png")
     }
 }

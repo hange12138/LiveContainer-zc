@@ -53,8 +53,10 @@ struct HomePresentedScreenView: View {
         .preferredColorScheme(systemAppearance.isDark ? .dark : .light)
         .environment(\.presentedScreenSize, size)
         // A screen presented over the Home Screen doesn't keep the tint given
-        // the window's root, so it's given again: Zeus's pink, switches too.
+        // the window's root, so it's given again for buttons and links;
+        // switches are forced back to iOS green.
         .tint(AppAccent.color)
+        .nativeGreenSwitches()
     }
 
     private func sizeChanged(_ newSize: CGSize) {

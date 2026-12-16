@@ -74,7 +74,7 @@ struct NCSourcesView: View {
                         } label: {
                             Label("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise")
                         }
-                        .foregroundStyle(Color.primary)
+                        .tint(Color.primary)
                         .disabled(store.entries.isEmpty)
                     }
                 }
@@ -91,7 +91,7 @@ struct NCSourcesView: View {
                     } label: {
                         Label("lc.sources.addSource".loc, systemImage: "plus")
                     }
-                    .foregroundStyle(Color.primary)
+                    .tint(Color.primary)
                 }
             }
             .onAppear {
@@ -180,8 +180,8 @@ struct NCSourcesView: View {
             }
         } label: {
             Label("nc.sources.sort".loc, systemImage: "line.3.horizontal.decrease.circle")
-                .foregroundStyle(Color.primary)
         }
+        .tint(Color.primary)
     }
 
     private var chipsBar: some View {

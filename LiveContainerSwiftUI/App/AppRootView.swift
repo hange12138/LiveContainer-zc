@@ -36,9 +36,9 @@ struct AppRootView: View {
         // over it: beside an iPad's Home button, as the iPad is turned.
         .environment(\.homeButtonEdge, HomeButtonEdge(sceneDelegate.interfaceOrientation))
         .appIconAppearance()
-        // Zeus's pink, for switches too, as Zeus tints its own, in place of
-        // iOS's green.
+        // Zeus's pink for buttons and links; switches keep iOS green.
         .tint(AppAccent.color)
+        .nativeGreenSwitches()
     }
 
     /// Closes what's open over the Home Screen, like Settings, when

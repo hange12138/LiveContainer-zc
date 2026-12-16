@@ -20,8 +20,29 @@ enum AppAccent {
     @MainActor
     static func tintWindows() {
         UIWindow.appearance().tintColor = uiColor
-        // Switches keep iOS's native green instead of inheriting the brand
-        // tint; this also reaches SwiftUI's bridged Toggle switches.
+        // UIKit switches keep iOS's native green.
         UISwitch.appearance().onTintColor = UIColor.systemGreen
+    }
+}
+
+/// Forces the native iOS green on every SwiftUI switch. SwiftUI sets its
+/// Toggle's on-tint from the environment accent, which overrides
+/// `UISwitch.appearance()`, so the appearance proxy alone leaves toggles
+/// brand-blue. This style re-applies the system green at the Toggle itself
+/// while keeping the standard switch layout and label.
+struct NCNativeGreenSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(isOn: configuration.$isOn) {
+            configuration.label
+        }
+        .toggleStyle(.switch)
+        .tint(Color(uiColor: .systemGreen))
+    }
+}
+
+extension View {
+    /// Applies the native green switch style to all toggles in this subtree.
+    func nativeGreenSwitches() -> some View {
+        toggleStyle(NCNativeGreenSwitchStyle())
     }
 }

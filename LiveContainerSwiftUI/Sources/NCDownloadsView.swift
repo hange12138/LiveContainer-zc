@@ -44,6 +44,12 @@ struct NCDownloadsSegment: View {
             } else {
                 ForEach(packages) { package in
                     row(package)
+                        // Card spacing/insets like the software segment, with
+                        // the plain list's own row background and separators
+                        // removed so each package is a separate rounded card.
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 // The system red Delete action: icon over its title, with the
                 // row then collapsing in the native list animation, exactly as
@@ -92,9 +98,13 @@ struct NCDownloadsSegment: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, 2)
-        .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
-        .contentShape(Rectangle())
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func deletePackages(at offsets: IndexSet) {

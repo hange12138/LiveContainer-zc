@@ -61,6 +61,10 @@ typedef NS_ENUM(NSInteger, GeneratedIconStyle){
 
 @interface UIImage(LiveContainer)
 + (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder;
+/// The current system-rendered icon for a built-in app by bundle id
+/// (com.apple.Preferences, com.apple.AppStore), content-checked; nil when
+/// IconServices cannot provide a usable variant and the caller should draw.
++ (instancetype)systemAppIconForBundleIdentifier:(NSString*)bundleIdentifier dark:(BOOL)dark;
 /// One of the graphic icons the Settings app draws beside its rows, such as
 /// com.apple.graphic-icon.gear for General, drawn by IconServices `size`
 /// points square, or nil where the system has no such icon.
