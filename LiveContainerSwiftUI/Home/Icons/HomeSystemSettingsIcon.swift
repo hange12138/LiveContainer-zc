@@ -130,9 +130,11 @@ final class HomeSystemAppIcons {
     /// anything IconServices reads from the current traits sees what is asked.
     nonisolated private static func draw(bundleID: String, dark: Bool) -> UIImage? {
         let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-        return traits.performAsCurrent {
-            UIImage.systemAppIcon(forBundleIdentifier: bundleID, dark: dark)
+        var image: UIImage?
+        traits.performAsCurrent {
+            image = UIImage.systemAppIcon(forBundleIdentifier: bundleID, dark: dark)
         }
+        return image
     }
 
     /// Whether the screen is showing dark right now, from the scene's traits
