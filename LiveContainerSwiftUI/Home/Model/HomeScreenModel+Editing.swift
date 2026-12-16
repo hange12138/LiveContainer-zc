@@ -173,10 +173,12 @@ extension HomeScreenModel {
     /// widget yields no merge candidate (see `mergeCandidate`), so those keep
     /// normal reflow and resize.
     private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
-        if let candidate = mergeCandidate(at: center, metrics: metrics,
-                                          zoneScale: HomeDesign.pageMergeZone),
-           candidate != blockedMerge {
+        let armedCandidate = mergeCandidate(at: center, metrics: metrics,
+                                            zoneScale: HomeDesign.pageMergeZone)
+        if armedCandidate != blockedMerge {
             blockedMerge = nil
+        }
+        if let candidate = armedCandidate, candidate != blockedMerge {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
