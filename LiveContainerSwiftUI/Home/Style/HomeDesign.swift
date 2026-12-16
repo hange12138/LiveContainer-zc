@@ -490,11 +490,14 @@ enum HomeDesign {
     /// can be and still go into it rather than beside it, as a share of an
     /// icon's size: most of the icon. Beside it, the dragged icon goes before
     /// it over its left half and after it over its right half.
-    static let mergeZone = 0.4
+    static let mergeZone = 0.46
+    /// The tighter overlap required when the finger is let go at once without
+    /// the hover timer, so a quick drop beside an icon doesn't make a folder.
+    static let releaseMergeZone = 0.4
     /// How long a dragged icon hovers over another before they'd make or fill
     /// a folder, and how much longer over a folder before the folder opens to
     /// take it at a place of its choosing.
-    static let mergeDelay = Duration.milliseconds(350)
+    static let mergeDelay = Duration.milliseconds(320)
     static let folderHoverOpenDelay = Duration.milliseconds(650)
     /// The glass a new folder would be, growing behind the icon it would
     /// hold, and how small that icon gets inside it.

@@ -307,9 +307,11 @@ static int NCCompareLuminance(const void* a, const void* b) {
 
 /// Rejects the blank / black-bordered / monochrome placeholder variants
 /// IconServices can hand back for a system bundle it cannot resolve. Samples
-/// the image down to 32x32 and requires a solid centre plus a real spread of
-/// bright artwork over a dark ground (a gear on a tile, in either appearance).
-static BOOL NCSystemIconUsable(UIImage* image) {
+/// the image down to 32x32 and requires a solid centre plus real tonal spread.
+/// The strict gear thresholds additionally describe a silver gear on a dark
+/// tile; colourful marks such as the App Store are judged on spread alone, or
+/// their blue/dark variants could be rejected and fall back to light.
+static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
     CGImageRef cgImage = image.CGImage;
     if(!cgImage || CGImageGetWidth(cgImage) < 40 || CGImageGetHeight(cgImage) < 40) {
         return NO;
@@ -354,8 +356,16 @@ static BOOL NCSystemIconUsable(UIImage* image) {
     float p95 = luminance[(size_t)(0.95 * (count - 1))];
     float brightFraction = (float)bright / count;
     float darkFraction = (float)dark / count;
-    return p95 - p5 > 0.35f
-        && brightFraction >= 0.02f && brightFraction <= 0.70f
+    // A blank/placeholder tile has almost no tonal spread.
+    if(p95 - p5 <= (strictGear ? 0.35f : 0.12f)) {
+        return NO;
+    }
+    if(!strictGear) {
+        // Colourful system marks only need contrast; the gear-specific
+        // bright/dark shares below assume a monochrome silver-on-dark icon.
+        return YES;
+    }
+    return brightFraction >= 0.02f && brightFraction <= 0.70f
         && darkFraction > 0.05f;
 }
 
@@ -475,6 +485,7 @@ static BOOL NCSystemIconUsable(UIImage* image) {
 /// Every route is content-checked so an old, bordered or monochrome variant
 /// can never stand in for the real tile; nil lets the SwiftUI drawing show.
 + (instancetype)systemAppIconForBundleIdentifier:(NSString*)bundleIdentifier dark:(BOOL)dark {
+    BOOL strictGear = [bundleIdentifier isEqualToString:@"com.apple.Preferences"];
     if(dark) {
         if(@available(iOS 18.0, *)) {
         } else {
@@ -491,7 +502,7 @@ static BOOL NCSystemIconUsable(UIImage* image) {
                                                          style:style
                                                      hasBorder:YES
                                             specialIconOptions:0];
-            if(NCSystemIconUsable(image)) {
+            if(NCSystemIconUsable(image, strictGear)) {
                 return image;
             }
         } @catch(NSException* exception) {
@@ -512,7 +523,7 @@ static BOOL NCSystemIconUsable(UIImage* image) {
                                                                  style:style
                                                              hasBorder:YES
                                                     specialIconOptions:0];
-                    if(NCSystemIconUsable(image)) {
+                    if(NCSystemIconUsable(image, strictGear)) {
                         return image;
                     }
                 }
@@ -526,7 +537,7 @@ static BOOL NCSystemIconUsable(UIImage* image) {
             if([proxy respondsToSelector:@selector(iconDataForVariant:)]) {
                 NSData* data = [proxy iconDataForVariant:2];
                 UIImage* image = data ? [UIImage imageWithData:data] : nil;
-                if(NCSystemIconUsable(image)) {
+                if(NCSystemIconUsable(image, strictGear)) {
                     return image;
                 }
             }
@@ -537,7 +548,7 @@ static BOOL NCSystemIconUsable(UIImage* image) {
                 UIImage* image = [UIImage _applicationIconImageForBundleIdentifier:bundleIdentifier
                                                                              format:2
                                                                               scale:UIScreen.mainScreen.scale];
-                if(NCSystemIconUsable(image)) {
+                if(NCSystemIconUsable(image, strictGear)) {
                     return image;
                 }
             }

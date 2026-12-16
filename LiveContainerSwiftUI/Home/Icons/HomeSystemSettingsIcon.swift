@@ -43,6 +43,18 @@ final class HomeSystemAppIcons {
         return nil
     }
 
+    /// Starts generating both appearances of both built-in icons up front, so
+    /// they are cached before the Home Screen cells ask for them instead of
+    /// each icon generating on appear and popping in late.
+    func prewarm() {
+        for bundleID in [Self.preferences, Self.appStore] {
+            request(bundleID: bundleID, dark: false)
+            if #available(iOS 18.0, *) {
+                request(bundleID: bundleID, dark: true)
+            }
+        }
+    }
+
     /// Starts generating the icon once for this appearance. The result lands
     /// in `memory` and the observing artwork views refresh.
     func request(bundleID: String, dark: Bool) {

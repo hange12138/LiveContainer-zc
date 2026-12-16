@@ -39,6 +39,7 @@ struct AppRootView: View {
         // Zeus's pink for buttons and links; switches keep iOS green.
         .tint(AppAccent.color)
         .nativeGreenSwitches()
+        .task { HomeSystemAppIcons.shared.prewarm() }
     }
 
     /// Closes what's open over the Home Screen, like Settings, when

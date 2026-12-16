@@ -260,7 +260,13 @@ extension HomeScreenModel {
         guard var drag, !isDropping, let metrics else {
             return
         }
-        if let mergeTarget = drag.mergeTarget, let slot = drag.preview.slot(of: mergeTarget) {
+        // A quick release directly over another icon also makes the folder,
+        // without waiting out the hover timer; the tighter release zone keeps
+        // ordinary reordering drops beside an icon from merging by accident.
+        let releaseTarget = drag.mergeTarget
+            ?? mergeCandidate(at: liftedIconCenter, metrics: metrics,
+                              zoneScale: HomeDesign.releaseMergeZone)
+        if let mergeTarget = releaseTarget, let slot = drag.preview.slot(of: mergeTarget) {
             let destination = iconCenter(of: slot, in: drag.preview, metrics: metrics)
             // The icons that joined go into the folder with it.
             for extra in drag.extras {
@@ -610,8 +616,9 @@ extension HomeScreenModel {
     /// Whether an icon held at `point` is over the icon at `spot` itself,
     /// rather than beside it, which is closer in for a smaller icon, as in
     /// an iPad dock whose icons have shrunk to fit.
-    private func isOverIcon(_ spot: HomeIconSpot, _ point: CGPoint, metrics: HomeMetrics) -> Bool {
-        let reach = (spot.size ?? metrics.iconSize) * HomeDesign.mergeZone
+    private func isOverIcon(_ spot: HomeIconSpot, _ point: CGPoint, metrics: HomeMetrics,
+                            zoneScale: CGFloat = HomeDesign.mergeZone) -> Bool {
+        let reach = (spot.size ?? metrics.iconSize) * zoneScale
         return abs(point.x - spot.center.x) <= reach && abs(point.y - spot.center.y) <= reach
     }
 
@@ -690,7 +697,8 @@ extension HomeScreenModel {
     /// Settings or a folder, on the page showing or in the dock, with the
     /// dragged icon over most of it. A folder being dragged goes into
     /// nothing, as folders don't hold folders.
-    private func mergeCandidate(at center: CGPoint, metrics: HomeMetrics) -> HomeItem? {
+    private func mergeCandidate(at center: CGPoint, metrics: HomeMetrics,
+                                zoneScale: CGFloat = HomeDesign.mergeZone) -> HomeItem? {
         guard let drag, !drag.holdsFolder, !drag.item.isWidget else {
             return nil
         }
@@ -698,13 +706,44 @@ extension HomeScreenModel {
         let spot = if metrics.dockContains(center, dockContents(of: shown)) {
             dockIcon(near: center, in: shown, metrics: metrics)
         } else {
-            pageIcon(near: center, in: shown, metrics: metrics)
+            // Iterate the page's real icons rather than reverse-looking-up
+            // the nearest grid cell: while dragging, the dragged icon's own
+            // moving slot can be that nearest cell (or a left gap), which
+            // hid the icon actually under the finger and made folders hard
+            // to form.
+            mergePageIcon(at: center, in: shown, metrics: metrics, zoneScale: zoneScale)
         }
         guard let spot, spot.item != drag.item, !spot.item.isWidget, !spot.item.isBlank,
-              isOverIcon(spot, center, metrics: metrics) else {
+              isOverIcon(spot, center, metrics: metrics, zoneScale: zoneScale) else {
             return nil
         }
         return spot.item
+    }
+
+    /// The nearest real page icon whose merge zone contains `center`, used
+    /// for folder hover/drop hit testing independent of grid gaps.
+    private func mergePageIcon(at center: CGPoint, in shown: HomeLayout,
+                               metrics: HomeMetrics, zoneScale: CGFloat) -> HomeIconSpot? {
+        let current = page ?? 0
+        guard current < shown.pages.count else {
+            return nil
+        }
+        let items = shown.pages[current]
+        var best: HomeIconSpot?
+        var bestDistance = CGFloat.infinity
+        for (index, item) in items.enumerated() where !item.isBlank {
+            let iconCenter = shown.center(ofPage: current, index: index, on: metrics)
+            let spot = HomeIconSpot(item: item, index: index, center: iconCenter)
+            guard isOverIcon(spot, center, metrics: metrics, zoneScale: zoneScale) else {
+                continue
+            }
+            let distance = hypot(iconCenter.x - center.x, iconCenter.y - center.y)
+            if distance < bestDistance {
+                bestDistance = distance
+                best = spot
+            }
+        }
+        return best
     }
 
     /// Makes ready to put the dragged icon into `candidate` once it has

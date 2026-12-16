@@ -36,6 +36,10 @@ struct NCSourceManageView: View {
                                     } label: {
                                         Label("lc.sources.removeSource".loc, systemImage: "trash")
                                     }
+                                    // The global brand tint can otherwise paint
+                                    // the destructive swipe action blue; force
+                                    // the native delete red.
+                                    .tint(.red)
                                 }
                         }
                     }
@@ -123,6 +127,10 @@ struct NCSourceManageView: View {
                 set: { store.setEnabled($0, for: entry.address) }
             ))
             .labelsHidden()
+            // Explicit native green: this sheet can be hosted outside the
+            // root environment that restyles switches.
+            .toggleStyle(.switch)
+            .tint(Color(uiColor: .systemGreen))
         }
         .padding(.vertical, 3)
         .opacity(entry.isEnabled ? 1 : 0.55)
