@@ -69,8 +69,8 @@ struct HomeSourcesCountBadge: View {
 
 /// The Sources mark, drawn rather than taken from an image asset so every
 /// place it shows — Home Screen, dock, folder mini and the zoom — draws the
-/// same thing: a violet-to-blue tile with a stack of shelves and a down
-/// arrow, the catalogue it opens.
+/// same thing. It mirrors the iOS 26/27 App Store tile: a bright blue
+/// gradient with the rounded "A" catalogue mark in translucent white.
 struct HomeSourcesArtwork: View {
     /// The icon's width and height.
     let size: Double
@@ -79,13 +79,13 @@ struct HomeSourcesArtwork: View {
 
     @Environment(\.prefersDarkAppIcons) private var isDark
 
-    /// The silver the Settings tile draws its gear with, so the two built-in
-    /// icons share one material in light and dark alike.
-    private var glyphGradient: LinearGradient {
+    private var tileGradient: LinearGradient {
         LinearGradient(
             colors: isDark
-                ? [Color(white: 0.92), Color(white: 0.76)]
-                : [Color(white: 0.97), Color(white: 0.85)],
+                ? [Color(red: 0.10, green: 0.60, blue: 0.96),
+                   Color(red: 0.02, green: 0.24, blue: 0.74)]
+                : [Color(red: 0.16, green: 0.74, blue: 1.00),
+                   Color(red: 0.02, green: 0.34, blue: 0.94)],
             startPoint: .top,
             endPoint: .bottom
         )
@@ -93,39 +93,68 @@ struct HomeSourcesArtwork: View {
 
     var body: some View {
         ZStack {
-            // The exact tile gradient HomeSettingsArtwork uses on the current
-            // system: a mid-grey tile in light mode, a near-black one in dark.
-            LinearGradient(
-                colors: isDark
-                    ? [Color(white: 0.20), Color(white: 0.12)]
-                    : [Color(white: 0.50), Color(white: 0.42)],
-                startPoint: .top,
-                endPoint: .bottom
+            tileGradient
+
+            // Liquid-glass top light: a soft specular bloom rather than a
+            // hard gloss stripe, matching the iOS 27 translucent tiles.
+            RadialGradient(
+                colors: [Color.white.opacity(0.22), .clear],
+                center: .topLeading,
+                startRadius: 0,
+                endRadius: size * 0.95
             )
 
-            // Two shelves and an arrow into them: a source is a place apps
-            // come from, so the mark is a shelf taking a delivery.
-            VStack(spacing: size * 0.055) {
-                ForEach(0..<2, id: \.self) { row in
-                    HStack(spacing: size * 0.07) {
-                        ForEach(0..<3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: size * 0.028, style: .continuous)
-                                .frame(width: size * 0.115, height: size * 0.115)
-                        }
-                    }
-                    .opacity(row == 0 ? 0.92 : 0.66)
-                }
-            }
-            .foregroundStyle(glyphGradient)
-            .offset(y: size * 0.10)
-
-            Image(systemName: "arrow.down")
-                .font(.system(size: size * 0.26, weight: .bold))
-                .foregroundStyle(glyphGradient)
-                .offset(y: -size * 0.20)
+            NCAppStoreGlyph()
+                .frame(width: size, height: size)
+                .shadow(color: Color.black.opacity(0.16),
+                        radius: size * 0.018,
+                        x: 0, y: size * 0.012)
         }
         .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+        )
         .clipShape(.rect(cornerRadius: cornerRadius))
         .accessibilityHidden(true)
+    }
+}
+
+/// The App Store "A" built from rounded strokes, in normalized tile
+/// coordinates so it stays crisp at every icon size.
+private struct NCAppStoreGlyph: View {
+    var body: some View {
+        Canvas { context, size in
+            let sx = size.width
+            let sy = size.height
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: sx * x, y: sy * y)
+            }
+
+            var path = Path()
+            func line(_ a: CGPoint, _ b: CGPoint) {
+                path.move(to: a)
+                path.addLine(to: b)
+            }
+
+            // Two diagonals meeting in the split rounded apex, the crossbar,
+            // and the short detached lower-left leg of the mark.
+            line(p(0.485, 0.255), p(0.372, 0.585))
+            line(p(0.535, 0.255), p(0.628, 0.705))
+            line(p(0.285, 0.585), p(0.648, 0.585))
+            line(p(0.385, 0.638), p(0.350, 0.698))
+
+            let style = StrokeStyle(
+                lineWidth: min(sx, sy) * 0.082,
+                lineCap: .round,
+                lineJoin: .round
+            )
+            let shading = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: [Color.white, Color(white: 0.88)]),
+                startPoint: p(0.5, 0.22),
+                endPoint: p(0.5, 0.72)
+            )
+            context.stroke(path, with: shading, style: style)
+        }
     }
 }

@@ -31,8 +31,17 @@ struct NCDownloadsView: View {
                     List {
                         ForEach(packages) { package in
                             row(package)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    // Text-only action: an icon+Label is laid
+                                    // out vertically by iOS 27 and can sit
+                                    // outside the red button.
+                                    Button(role: .destructive) {
+                                        delete(package)
+                                    } label: {
+                                        Text("lc.common.delete".loc)
+                                    }
+                                }
                         }
-                        .onDelete(perform: deletePackages)
                     }
                 }
             }
@@ -86,14 +95,11 @@ struct NCDownloadsView: View {
         .contentShape(Rectangle())
     }
 
-    /// Native List swipe-to-delete (the same red Delete action and row
-    /// removal animation as the Tweaks module list).
-    private func deletePackages(at offsets: IndexSet) {
-        for index in offsets {
-            NCDownloadedPackages.delete(packages[index])
-        }
+    /// Delete one saved package with the native swipe row-removal animation.
+    private func delete(_ package: NCDownloadedPackage) {
+        NCDownloadedPackages.delete(package)
         withAnimation(.default) {
-            packages.remove(atOffsets: offsets)
+            packages.removeAll { $0.id == package.id }
         }
     }
 

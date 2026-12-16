@@ -38,23 +38,32 @@ struct NCSourcesView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                segmentPicker
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-
-                Group {
-                    if segment == .updates {
-                        if updates.updates.isEmpty {
-                            updatesEmpty
-                        } else {
-                            updatesList
-                        }
+            // The segment is a floating glass capsule over the scrolling
+            // content, not a pinned header: cards and the source chips run
+            // under the native navigation bar, so iOS 26/27 supplies its
+            // system glass bar while the capsule stays detached on the right.
+            Group {
+                if segment == .updates {
+                    if updates.updates.isEmpty {
+                        updatesEmpty
                     } else {
-                        appsStorefront
+                        updatesList
                     }
+                } else {
+                    appsStorefront
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Pinned below the navigation bar but with a clear full-width
+            // container: only the trailing capsule is visible and content
+            // scrolls beneath it, so it reads as a detached floating control.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    floatingSegment
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             // Native chrome, matching Settings: large title, the search field
@@ -140,6 +149,23 @@ struct NCSourcesView: View {
                  : "nc.sources.segment.updates".loc + " \(updates.updates.count)").tag(Segment.updates)
         }
         .pickerStyle(.segmented)
+    }
+
+    /// The detached floating capsule. On iOS 26/27 the segmented control is
+    /// already Liquid Glass; older systems get a material capsule backing and
+    /// a soft shadow so it still reads as a floating control.
+    @ViewBuilder
+    private var floatingSegment: some View {
+        if #available(iOS 26.0, *) {
+            segmentPicker
+                .controlSize(.regular)
+                .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+        } else {
+            segmentPicker
+                .padding(4)
+                .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+        }
     }
 
     private var chipsBar: some View {
