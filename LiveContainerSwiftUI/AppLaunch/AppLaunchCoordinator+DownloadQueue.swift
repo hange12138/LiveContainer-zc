@@ -43,6 +43,12 @@ final class NCDownloadJob: Identifiable {
     let download = DownloadHelper()
     var phase: Phase = .downloading
     var errorMessage: String?
+    /// When its download finished: the pump installs the earliest first, so a
+    /// small IPA that lands quickly is not stuck behind a slow one.
+    var readyAt: Date?
+    /// Enqueue order, to keep still-downloading pies stable.
+    let order: Int
+    private static var nextOrder = 0
 
     /// Local IPA while downloading/waiting; removed when the job ends.
     var localIPA: URL?
@@ -56,6 +62,8 @@ final class NCDownloadJob: Identifiable {
         self.remoteURL = remoteURL
         self.policy = policy
         self.isUpdate = isUpdate
+        self.order = Self.nextOrder
+        Self.nextOrder += 1
         self.folder = FileManager.default.temporaryDirectory
             .appending(path: "Downloads/NCQueue-\(UUID().uuidString)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -81,6 +89,21 @@ extension AppLaunchCoordinator {
     /// The active job for a bundle id, from any phase.
     func downloadJob(for bundleID: String) -> NCDownloadJob? {
         downloadJobs.first { $0.bundleID == bundleID && $0.isActive }
+    }
+
+    /// Jobs that take a Home Screen slot, in the order they will land: ones
+    /// whose download finished come first (earliest first), because each will
+    /// install — and claim the next free slot — in that order; the rest keep
+    /// enqueue order.
+    func queuedSlotJobs() -> [NCDownloadJob] {
+        downloadJobs.filter { !$0.isUpdate && $0.isActive }.sorted { a, b in
+            switch (a.readyAt, b.readyAt) {
+            case let (x?, y?): return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.order < b.order
+            }
+        }
     }
 
     /// Enqueues a source download. Several may run concurrently; installs are
@@ -149,6 +172,7 @@ extension AppLaunchCoordinator {
                 job.localIPA = target
 
                 guard job.phase != .cancelled else { finishCancelled(job); return }
+                job.readyAt = Date()
                 job.phase = .waiting
                 pumpInstalls()
             } catch is CancellationError {
@@ -221,11 +245,20 @@ extension AppLaunchCoordinator {
             guard let self else { return }
             defer { self.installPumpTask = nil }
 
-            // Drain in enqueue order. The Home Screen assigns placeholder
-            // slots by this order, so a later job that finished downloading
-            // first must not install (and claim the next real slot) early.
-            while let job = self.downloadJobs.first(where: { $0.isActive }) {
-                if job.phase == .downloading || job.phase == .installing {
+            // Install in download-completion order: whichever IPA finishes
+            // first signs first, regardless of when it was enqueued. Only one
+            // job signs at a time.
+            while true {
+                let active = self.downloadJobs.filter { $0.isActive }
+                guard !active.isEmpty else { break }
+
+                // Earliest finished download wins the next turn.
+                let waiting = active.filter { $0.phase == .waiting }
+                guard let job = waiting.min(by: {
+                    ($0.readyAt ?? .distantFuture) < ($1.readyAt ?? .distantFuture)
+                }) else {
+                    // Everything left is still downloading (or already
+                    // signing): wait for the next completion.
                     try? await Task.sleep(for: .milliseconds(250))
                     continue
                 }

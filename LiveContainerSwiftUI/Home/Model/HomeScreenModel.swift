@@ -287,7 +287,7 @@ final class HomeScreenModel {
     /// a slot, so count them rather than only the single legacy install.
     var pageCount: Int {
         let layout = displayedLayout
-        var extraSlots = coordinator.downloadJobs.filter { !$0.isUpdate && $0.isActive }.count
+        var extraSlots = coordinator.queuedSlotJobs().count
 
         if coordinator.isInstalling {
             let activeInQueue = coordinator.activeSourceBundleID

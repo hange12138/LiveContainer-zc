@@ -105,9 +105,11 @@ struct HomePageIcons: View {
                 }
             }
 
-            // Parallel source downloads: each new app takes its own free slot
-            // and draws its own pie. Slots are computed on a throwaway copy
-            // of the layout so they advance across a full page.
+            // Parallel downloads: every queued app gets its own free slot and
+            // its own pie. Positions come from a working copy that already
+            // holds the earlier placeholders, because `place(ofPage:index:)`
+            // clamps an index past the layout's items to one shared spot —
+            // that is what used to stack the pies on top of each other.
             ForEach(queuePlaceholders(in: shown), id: \.job.id) { placement in
                 HomeInstallingIcon(
                     metrics: metrics,
@@ -117,7 +119,7 @@ struct HomePageIcons: View {
                         ? Double(coordinator.installProgress) : 0,
                     onCancel: { coordinator.cancelJob(placement.job.bundleID) }
                 )
-                .position(position(of: placement.slot, in: shown))
+                .position(placement.center)
                 .transition(.opacity)
             }
 
@@ -135,23 +137,33 @@ struct HomePageIcons: View {
         .frame(width: metrics.size.width * Double(pageCount), height: metrics.size.height, alignment: .topLeading)
     }
 
-    /// A downloading/waiting/installing queue job that is not replacing an app
-    /// already on the Home Screen, paired with the grid slot its placeholder
-    /// occupies.
+    /// A queued app that is not replacing an app already on the Home Screen,
+    /// with the spot its pie is drawn at.
     private func queuePlaceholders(in layout: HomeLayout) -> [HomeQueuePlacement] {
-        let jobs = coordinator.downloadJobs.filter { !$0.isUpdate && $0.isActive }
+        let jobs = coordinator.queuedSlotJobs()
         var working = layout
         return jobs.map { job in
             let slot = working.nextFreeSlot
-            // A blank 1x1 occupant advances the next slot on the copy only.
             working.append(.app(""))
-            return HomeQueuePlacement(job: job, slot: slot)
+            return HomeQueuePlacement(job: job, center: center(of: slot, in: working))
         }
+    }
+
+    /// Where an icon with its label sits for a slot, measured on a layout that
+    /// contains that slot's item, so the index always maps to a real place.
+    private func center(of slot: HomeSlot, in layout: HomeLayout) -> CGPoint {
+        guard case .page(let page, let index) = slot else {
+            return .zero
+        }
+        let pageMetrics = layout.metrics(forPage: page, on: metrics)
+        let place = layout.place(ofPage: page, index: index, on: metrics)
+        let cell = pageMetrics.cellCenter(at: place)
+        return CGPoint(x: Double(page) * metrics.size.width + cell.x, y: cell.y)
     }
 
     private struct HomeQueuePlacement: Identifiable {
         let job: NCDownloadJob
-        let slot: HomeSlot
+        let center: CGPoint
         var id: UUID { job.id }
     }
 
