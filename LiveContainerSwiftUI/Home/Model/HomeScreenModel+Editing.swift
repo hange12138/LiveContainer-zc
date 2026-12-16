@@ -151,15 +151,7 @@ extension HomeScreenModel {
             pendingTarget = nil
         } else {
             cancelMerge()
-            rememberPlace(of: center, metrics: metrics)
-            let target = dropSlot(at: center, metrics: metrics)
-            if case .page = target {
-                if target != drag?.target {
-                    move(to: target)
-                }
-            } else {
-                scheduleReflow(to: target)
-            }
+            scheduleReflow(to: dropSlot(at: center, metrics: metrics))
         }
     }
 
@@ -172,8 +164,11 @@ extension HomeScreenModel {
     /// Free-placement gaps, large folders and widgets keep their existing
     /// `dropSlot` / `rememberPlace` / `mergeCandidate` behaviour.
     private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
-        let candidate = mergeCandidate(at: center, metrics: metrics,
-                                       zoneScale: HomeDesign.pageMergeZone)
+        // Same hit zone and same hover delay as the Dock, which forms folders
+        // reliably: the target icon must stay under the finger long enough for
+        // the merge timer to arm. Nothing may reflow the page immediately on a
+        // drag event, or the target shifts away before that can happen.
+        let candidate = mergeCandidate(at: center, metrics: metrics)
         if candidate != blockedMerge {
             blockedMerge = nil
         }
@@ -181,7 +176,7 @@ extension HomeScreenModel {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
-            scheduleMerge(into: candidate, delay: HomeDesign.pageMergeDelay)
+            scheduleMerge(into: candidate)
         } else {
             cancelMerge()
             rememberPlace(of: center, metrics: metrics)
@@ -201,14 +196,12 @@ extension HomeScreenModel {
         guard drag.place != place else {
             return
         }
+        // Only remember where the finger is, for the drop. Reflow stays on
+        // zContainer's delayed schedule: moving the preview here made the icon
+        // under the finger step aside on the very next touch move, so the
+        // merge hover could never arm and every pass-by pushed icons around.
         drag.place = place
         self.drag = drag
-        // The icon takes the new place now, rather than after a wait: the
-        // page shows where it would go at every place it crosses, and the
-        // drop is the same layout, so nothing moves twice.
-        if case .page = drag.target, mergeTask == nil, pendingMerge == nil {
-            move(to: drag.target)
-        }
     }
 
     /// The page as the drag shows it: the icon at the place the finger is
@@ -219,8 +212,26 @@ extension HomeScreenModel {
         guard case .page(let page, _) = target, let place = drag.place, let metrics else {
             return nil
         }
+        // Free-gap placement only previews on a cell that is actually empty
+        // (nothing there, or a blank gap). Over an existing icon the preview
+        // must be the ordinary insertion reflow (`layout.moving`), which
+        // leaves the hovered icon in place instead of making it flee — that
+        // is what lets a folder merge arm on top of it, exactly like the Dock.
+        guard isFreePlace(place, onPage: page, metrics: metrics) else {
+            return nil
+        }
         return layout.placing(drag.item, with: drag.extras, onPage: page, at: place,
                               near: liftedIconCenter, on: metrics)
+    }
+
+    /// Whether `place` on `page` currently holds nothing, or only an empty gap.
+    private func isFreePlace(_ place: Int, onPage page: Int, metrics: HomeMetrics) -> Bool {
+        guard page >= 0, page < layout.pages.count else { return false }
+        let grid = layout.grid(forPage: page, on: metrics)
+        guard let occupant = grid.item(covering: place) else { return true }
+        let items = layout.pages[page]
+        guard occupant < items.count else { return false }
+        return items[occupant].isBlank
     }
 
     /// Follows a dragged icon over the open folder: the folder's icons make
@@ -304,13 +315,9 @@ extension HomeScreenModel {
         guard var drag, !isDropping, let metrics else {
             return
         }
-        // A quick release directly over another icon also makes the folder,
-        // without waiting out the hover timer; the tighter release zone keeps
-        // ordinary reordering drops beside an icon from merging by accident.
-        let releaseTarget = drag.mergeTarget
-            ?? mergeCandidate(at: liftedIconCenter, metrics: metrics,
-                              zoneScale: HomeDesign.releaseMergeZone)
-        if let mergeTarget = releaseTarget, let slot = drag.preview.slot(of: mergeTarget) {
+        // Only an armed hover (same rule as the Dock) makes a folder on drop.
+        // A quick-release zone merged icons that were merely dropped nearby.
+        if let mergeTarget = drag.mergeTarget, let slot = drag.preview.slot(of: mergeTarget) {
             let destination = iconCenter(of: slot, in: drag.preview, metrics: metrics)
             // The icons that joined go into the folder with it.
             for extra in drag.extras {

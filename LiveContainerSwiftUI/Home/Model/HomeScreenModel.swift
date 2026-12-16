@@ -395,7 +395,7 @@ final class HomeScreenModel {
             // Fill a gap the user left on the visible page first, so the pie
             // appears in an actual empty cell near the top rather than after
             // the last icon; only a page with no gap grows at its end.
-            layout.reserveInstallSlot(blank, preferringPage: page)
+            layout.reserveInstallSlot(blank, preferringPage: page, on: metrics ?? .reference)
         }
         layout.removeEmptyPages()
         return layout != before

@@ -121,8 +121,8 @@ final class HomeSystemAppIcons {
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let version = "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)"
         let safeID = bundleID.replacingOccurrences(of: ".", with: "-")
-        // v5 discards v4 files made by concurrent/trait-pinned generation.
-        return "SysIcon5-\(safeID)-\(version)-\(dark ? "dark" : "light")"
+        // v6 discards v5 files (one style could have been copied into both) made by concurrent/trait-pinned generation.
+        return "SysIcon6-\(safeID)-\(version)-\(dark ? "dark" : "light")"
     }
 
     nonisolated private static func cacheURL(bundleID: String, dark: Bool) -> URL {
@@ -131,6 +131,6 @@ final class HomeSystemAppIcons {
         let safeID = bundleID.replacingOccurrences(of: ".", with: "-")
         return URL.cachesDirectory
             .appending(path: "HomeScreen", directoryHint: .isDirectory)
-            .appending(path: "SysIcon5-\(safeID)-\(version)-\(dark ? "dark" : "light").png")
+            .appending(path: "SysIcon6-\(safeID)-\(version)-\(dark ? "dark" : "light").png")
     }
 }

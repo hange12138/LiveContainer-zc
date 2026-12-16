@@ -161,8 +161,8 @@ struct HomePageIcons: View {
                 // Use the exact same allocator as applyInstallReservations.
                 // A different fallback here made the pie appear in one cell,
                 // then its real reservation—and later the app—in another.
-                let probe = HomeItem.blank(UUID().uuidString)
-                working.reserveInstallSlot(probe, preferringPage: model.page)
+                let probe = HomeItem.blank(HomeScreenModel.installReservationPrefix + UUID().uuidString)
+                working.reserveInstallSlot(probe, preferringPage: model.page, on: metrics)
                 if let slot = working.slot(of: probe) {
                     center = self.center(of: slot, in: working)
                 } else {

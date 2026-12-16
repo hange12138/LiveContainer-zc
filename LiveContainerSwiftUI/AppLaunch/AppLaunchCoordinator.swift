@@ -433,7 +433,8 @@ final class AppLaunchCoordinator {
     /// - Throws: Why nothing was installed, such as an IPA without an app, or
     ///   an `AppInstallError`.
     @discardableResult
-    func installIpaFile(_ url: URL, policy: AppInstallPolicy = .ask) async throws -> AppInstallOutcome {
+    func installIpaFile(_ url: URL, policy: AppInstallPolicy = .ask,
+                        reservingJobID: UUID? = nil, reservationOrder: Int = 0) async throws -> AppInstallOutcome {
         // However the install ends, what depends on the installed apps
         // follows them.
         defer {
@@ -616,6 +617,19 @@ final class AppLaunchCoordinator {
         finalNewApp.spoofSDKVersion = true
         finalNewApp.installationDate = Date.now
         newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+        // Record the landing BEFORE appending: `apps` is @Published and its
+        // synchronous subscriber (`HomeScreenModel.syncApps`) runs while the
+        // new app is being appended. With the landing already present that
+        // same pass replaces this job's reservation blank with the app at the
+        // exact cell the pie occupied — no intermediate reconcile placement
+        // at the page's end and therefore nothing that could jump afterwards.
+        if let reservingJobID {
+            pendingLanding[reservingJobID] = Landing(
+                bundleID: newAppModel.bundleIdentifier,
+                homeKey: newAppModel.homeKey,
+                order: reservationOrder
+            )
+        }
         sharedModel.apps.append(newAppModel)
         if finalNewApp.is32bitEmulator {
             sharedModel.arm32EmuApps.append(newAppModel)

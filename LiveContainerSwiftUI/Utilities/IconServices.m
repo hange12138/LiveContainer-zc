@@ -486,11 +486,15 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
 }
 
 /// The current system artwork for a built-in app (Settings, App Store),
-/// resolved by IconServices / LaunchServices rather than from this sandbox.
-/// Every route is content-checked so an old, bordered or monochrome variant
-/// can never stand in for the real tile; nil lets the SwiftUI drawing show.
+/// rendered on the device by IconServices exactly as zContainer does it:
+/// `generateIconForBundleURL:style:hasBorder:NO` with the HomeScreen
+/// descriptor, light and dark requested explicitly through the descriptor's
+/// appearance. No content heuristic may reject the result: the iOS 27 Light
+/// artwork (bright glass tile) and Dark artwork (near-black tile) both come
+/// from this one path, and rejecting either made the view fall back to the
+/// other style forever, which is why an install in Dark Mode stayed dark in
+/// both appearances.
 + (instancetype)systemAppIconForBundleIdentifier:(NSString*)bundleIdentifier dark:(BOOL)dark {
-    BOOL strictGear = [bundleIdentifier isEqualToString:@"com.apple.Preferences"];
     if(dark) {
         if(@available(iOS 18.0, *)) {
         } else {
@@ -499,26 +503,13 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
     }
     GeneratedIconStyle style = dark ? Dark : Light;
 
-#if !TARGET_OS_SIMULATOR
+    NSMutableArray<NSURL*>* candidates = [NSMutableArray new];
     if([bundleIdentifier isEqualToString:@"com.apple.Preferences"]) {
-        @try {
-            NSURL* app = [NSURL fileURLWithPath:@"/Applications/Preferences.app" isDirectory:YES];
-            // Match zContainer's working system-icon path exactly: render
-            // directly from Preferences.app, without a border and with the
-            // normal specialIconOptions (2). The bordered/special-0 variant
-            // could return the phone's current appearance for both requests.
-            UIImage* image = [UIImage generateIconForBundleURL:app
-                                                         style:style
-                                                     hasBorder:NO
-                                            specialIconOptions:2];
-            if(NCSystemIconUsable(image, strictGear)) {
-                return image;
-            }
-        } @catch(NSException* exception) {
-        }
+        [candidates addObject:[NSURL fileURLWithPath:@"/Applications/Preferences.app" isDirectory:YES]];
+    } else if([bundleIdentifier isEqualToString:@"com.apple.AppStore"]) {
+        [candidates addObject:[NSURL fileURLWithPath:@"/Applications/AppStore.app" isDirectory:YES]];
     }
-#endif
-
+#if !TARGET_OS_SIMULATOR
     LSApplicationProxy* proxy = nil;
     @try {
         if(PrivClass(LSApplicationProxy)) {
@@ -527,43 +518,43 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
             if([proxyClass respondsToSelector:@selector(applicationProxyForIdentifier:)]) {
                 proxy = [proxyClass applicationProxyForIdentifier:bundleIdentifier];
                 NSURL* bundleURL = [proxy respondsToSelector:@selector(bundleURL)] ? [proxy bundleURL] : nil;
-                if(bundleURL) {
-                    UIImage* image = [UIImage generateIconForBundleURL:bundleURL
-                                                                 style:style
-                                                             hasBorder:NO
-                                                    specialIconOptions:2];
-                    if(NCSystemIconUsable(image, strictGear)) {
-                        return image;
-                    }
+                if(bundleURL && ![candidates containsObject:bundleURL]) {
+                    [candidates addObject:bundleURL];
                 }
             }
         }
     } @catch(NSException* exception) {
     }
+#endif
 
+    for(NSURL* app in candidates) {
+        @try {
+            UIImage* image = [UIImage generateIconForBundleURL:app
+                                                         style:style
+                                                     hasBorder:NO];
+            if(image.CGImage && image.size.width >= 40) {
+                return image;
+            }
+        } @catch(NSException* exception) {
+        }
+    }
+
+#if !TARGET_OS_SIMULATOR
     if(!dark) {
+        // Last resort for the light variant only: the bundle's own cached
+        // artwork. Never returns the wrong appearance for dark mode.
         @try {
             if([proxy respondsToSelector:@selector(iconDataForVariant:)]) {
                 NSData* data = [proxy iconDataForVariant:2];
                 UIImage* image = data ? [UIImage imageWithData:data] : nil;
-                if(NCSystemIconUsable(image, strictGear)) {
-                    return image;
-                }
-            }
-        } @catch(NSException* exception) {
-        }
-        @try {
-            if([UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
-                UIImage* image = [UIImage _applicationIconImageForBundleIdentifier:bundleIdentifier
-                                                                             format:2
-                                                                              scale:UIScreen.mainScreen.scale];
-                if(NCSystemIconUsable(image, strictGear)) {
+                if(image.CGImage && image.size.width >= 40) {
                     return image;
                 }
             }
         } @catch(NSException* exception) {
         }
     }
+#endif
     return nil;
 }
 

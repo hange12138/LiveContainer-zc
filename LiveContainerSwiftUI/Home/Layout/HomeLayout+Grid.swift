@@ -267,6 +267,49 @@ extension HomeLayout {
         return grid.origins[index] ?? nil
     }
 
+    // MARK: Install reservations
+
+    /// Gives a queued download the first empty cell on `preferred` page,
+    /// scanning the actual screen grid top to bottom and left to right (row
+    /// major). A cell counts as empty when nothing is laid out on it, or when
+    /// only a manual gap blank sits there; another install reservation is
+    /// taken (it belongs to another pie) and skipped. The blank is written
+    /// into that exact cell via `placing`, so it can never end up "after the
+    /// last app" on a page that still has visible empty cells above it.
+    /// A full page falls back to the old append/new-page rule.
+    @discardableResult
+    mutating func reserveInstallSlot(_ item: HomeItem, preferringPage preferred: Int?,
+                                     on metrics: HomeMetrics) -> Bool {
+        if let page = preferred, page >= 0, page < pages.count {
+            let pageMetrics = self.metrics(forPage: page, on: metrics)
+            let capacity = pageMetrics.columns * pageMetrics.rows
+            let grid = self.grid(forPage: page, on: metrics)
+            let items = pages[page]
+            var targetPlace: Int?
+            for place in 0..<capacity {
+                guard let occupant = grid.item(covering: place) else {
+                    targetPlace = place
+                    break
+                }
+                guard occupant < items.count else { continue }
+                let occupying = items[occupant]
+                if occupying.isBlank && !occupying.isInstallReservation {
+                    targetPlace = place
+                    break
+                }
+            }
+            if let place = targetPlace,
+               let placed = self.placing(item, with: [], onPage: page, at: place,
+                                         near: nil, on: metrics),
+               placed.slot(of: item) != nil {
+                self = placed
+                return true
+            }
+        }
+        append(item)
+        return true
+    }
+
     /// Drops the empty gap places a page ends with, which hold nothing on
     /// screen, so a page doesn't carry them on to the next launch. Download
     /// reservations are kept: they hold an active install's slot.

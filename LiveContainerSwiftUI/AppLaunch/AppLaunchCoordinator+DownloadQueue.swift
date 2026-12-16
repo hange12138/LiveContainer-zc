@@ -277,7 +277,7 @@ extension AppLaunchCoordinator {
                 self.installProgress = 0
 
                 do {
-                    let outcome = try await self.installIpaFile(ipa, policy: job.policy)
+                    let outcome = try await self.installIpaFile(ipa, policy: job.policy, reservingJobID: job.id, reservationOrder: job.order)
                     switch outcome {
                     case .cancelled:
                         // The person declined a replace/update prompt (or failed
