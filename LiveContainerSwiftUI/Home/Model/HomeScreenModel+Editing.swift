@@ -163,47 +163,48 @@ extension HomeScreenModel {
         }
     }
 
-    /// Page dragging, the same three bands the dock uses: on an icon the
-    /// merge starts at once, a little outside it the page still holds so the
-    /// icon stays under the finger, and further out the page reorders and the
-    /// icons make way. That is the dock's feel, which the user asked to match
-    /// exactly — a small reach, not a wide one, so the gap between two icons
-    /// stays an insertion place and never forms a folder by accident.
-    /// Dragging a large folder or a widget yields no merge candidate (see
-    /// `mergeCandidate`), so those keep their normal reflow and resize.
+    /// Page dragging follows the iOS rule the user described: while held on
+    /// the central body of another icon the folder arms; as soon as the
+    /// finger moves out toward a gap the merge cancels and the icons make way
+    /// for an insertion. There is no wide frozen outer band for an unarmed
+    /// hover — that band swallowed the gap between two icons, so neither
+    /// insertion nor folder happened. Once a folder has actually armed, a
+    /// small keep band absorbs finger jitter. Dragging a large folder or a
+    /// widget yields no merge candidate (see `mergeCandidate`), so those keep
+    /// normal reflow and resize.
     private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
-        let candidate = mergeCandidate(at: center, metrics: metrics)
-        if candidate != blockedMerge {
+        if let candidate = mergeCandidate(at: center, metrics: metrics,
+                                          zoneScale: HomeDesign.pageMergeZone),
+           candidate != blockedMerge {
             blockedMerge = nil
-        }
-        if let candidate, candidate != blockedMerge {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
-            scheduleMerge(into: candidate)
+            scheduleMerge(into: candidate, delay: HomeDesign.pageMergeDelay)
             return
         }
 
-        let hold = mergeCandidate(at: center, metrics: metrics,
-                                  zoneScale: HomeDesign.mergeHoldZone)
-        if let hold {
-            if drag?.mergeTarget != hold {
-                cancelMerge()
-            }
+        // Hysteresis only for a folder that already armed: staying near that
+        // same icon keeps it highlighted instead of starting an insertion.
+        if let armed = drag?.mergeTarget,
+           let keep = mergeCandidate(at: center, metrics: metrics,
+                                     zoneScale: HomeDesign.pageMergeKeepZone),
+           keep == armed {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
-        } else {
-            cancelMerge()
-            rememberPlace(of: center, metrics: metrics)
-            let target = dropSlot(at: center, metrics: metrics)
-            if case .page = target {
-                if target != drag?.target {
-                    move(to: target)
-                }
-            } else {
-                scheduleReflow(to: target)
+            return
+        }
+
+        cancelMerge()
+        rememberPlace(of: center, metrics: metrics)
+        let target = dropSlot(at: center, metrics: metrics)
+        if case .page = target {
+            if target != drag?.target {
+                move(to: target)
             }
+        } else {
+            scheduleReflow(to: target)
         }
     }
 
@@ -811,14 +812,15 @@ extension HomeScreenModel {
     /// Makes ready to put the dragged icon into `candidate` once it has
     /// hovered there a moment. A folder takes it in at its end, where it
     /// shows on the folder's tile, without the folder opening.
-    private func scheduleMerge(into candidate: HomeItem) {
+    private func scheduleMerge(into candidate: HomeItem,
+                               delay: Duration = HomeDesign.mergeDelay) {
         guard candidate != pendingMerge else {
             return
         }
         cancelMerge()
         pendingMerge = candidate
         mergeTask = Task { [weak self] in
-            try? await Task.sleep(for: HomeDesign.mergeDelay)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, var drag = self.drag else {
                 return
             }

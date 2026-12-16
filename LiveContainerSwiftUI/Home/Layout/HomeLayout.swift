@@ -209,6 +209,29 @@ struct HomeLayout: Codable, Equatable, Sendable {
         return .page(page, index: hole.index)
     }
 
+    /// Index of the earliest gap the user left by moving an icon away on
+    /// `page`. A new download fills that visible empty cell before appending
+    /// after the last icon, which is what made pies start behind an icon that
+    /// had merely been moved. Install-reservation blanks and pages that only
+    /// contain blanks are not reused.
+    func firstManualGap(on page: Int) -> Int? {
+        guard page >= 0, page < pages.count else { return nil }
+        let items = pages[page]
+        guard items.contains(where: { !$0.isBlank }) else { return nil }
+        let shape = Self.gridShapes(withWidgets: items.contains(where: \.isWidget)).first ?? (4, 6)
+        let grid = HomePageGrid(items: items, widgets: widgets, folders: folders,
+                                columns: shape.columns, rows: shape.rows)
+        var best: (place: Int, index: Int)?
+        for (index, item) in items.enumerated() {
+            guard item.isBlank, !item.isInstallReservation,
+                  let place = grid.origins[index] else { continue }
+            if best == nil || place < best!.place {
+                best = (place, index)
+            }
+        }
+        return best?.index
+    }
+
     /// Takes an item out, wherever it is, a folder included. The page or
     /// folder it leaves can end up empty; `removeEmptyPages()` and
     /// `removeEmptyFolders()` tidy that up. A widget's settings stay, for

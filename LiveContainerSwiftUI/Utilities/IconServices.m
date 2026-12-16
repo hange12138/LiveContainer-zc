@@ -356,8 +356,11 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
     float p95 = luminance[(size_t)(0.95 * (count - 1))];
     float brightFraction = (float)bright / count;
     float darkFraction = (float)dark / count;
-    // A blank/placeholder tile has almost no tonal spread.
-    if(p95 - p5 <= (strictGear ? 0.35f : 0.12f)) {
+    // A blank/placeholder tile has almost no tonal spread. iOS 27's
+    // redesigned glass tiles (a dark gear on a near-flat field, or a deep
+    // blue App Store mark) have a narrower spread than the old silver gear,
+    // so the bar is low: only a genuinely flat placeholder is refused.
+    if(p95 - p5 <= 0.08f) {
         return NO;
     }
     if(!strictGear) {
@@ -365,8 +368,10 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
         // bright/dark shares below assume a monochrome silver-on-dark icon.
         return YES;
     }
-    return brightFraction >= 0.02f && brightFraction <= 0.70f
-        && darkFraction > 0.05f;
+    // The gear must carry some bright metal and the tile some dark ground,
+    // but the fractions are loose enough for the iOS 27 glass redesign.
+    return brightFraction >= 0.005f && brightFraction <= 0.85f
+        && darkFraction > 0.01f;
 }
 
 @implementation UIImage(LiveContainer)

@@ -377,7 +377,16 @@ final class HomeScreenModel {
         for job in jobs where !installed.contains(job.bundleID) {
             let blank = Self.installReservation(for: job.id)
             guard layout.slot(of: blank) == nil else { continue }
-            layout.append(blank, preferringPage: page)
+            // Fill a gap the user left on the visible page first, so the pie
+            // appears in an actual empty cell near the top rather than after
+            // the last icon; only a page with no gap grows at its end.
+            if let preferred = page,
+               preferred >= 0, preferred < layout.pages.count,
+               let gapIndex = layout.firstManualGap(on: preferred) {
+                layout.pages[preferred][gapIndex] = blank
+            } else {
+                layout.append(blank, preferringPage: page)
+            }
         }
         layout.removeEmptyPages()
         return layout != before
@@ -408,52 +417,55 @@ final class HomeScreenModel {
             }
         }
 
-        // Job ids still in the queue (an app list publish can arrive before
-        // the pump records the landing), plus finished installs waiting,
-        // earliest first so apps take the pies in the order they started.
-        struct Candidate { let id: UUID; let bundleID: String; let homeKey: String? }
-        var candidates: [Candidate] = coordinator.queuedSlotJobs().map {
-            Candidate(id: $0.id, bundleID: $0.bundleID, homeKey: nil)
-        }
-        for (jobID, landing) in coordinator.pendingLanding.sorted(by: {
-            ($0.value.order, $0.key.uuidString) < ($1.value.order, $1.key.uuidString)
-        }) {
-            if !candidates.contains(where: { $0.id == jobID }) {
-                candidates.append(Candidate(id: jobID, bundleID: landing.bundleID,
-                                            homeKey: landing.homeKey))
-            }
+        // Finished installs settle first, each into its own pie. A still
+        // downloading/waiting job must never consume another app's new key:
+        // that fallback is what put the first-finished app into an earlier
+        // job's slot ("the third download jumped to the front").
+        struct Placement { let id: UUID; let bundleID: String; let homeKey: String? }
+        var placements: [Placement] = coordinator.pendingLanding
+            .sorted { ($0.value.order, $0.key.uuidString) < ($1.value.order, $1.key.uuidString) }
+            .map { Placement(id: $0.key, bundleID: $0.value.bundleID, homeKey: $0.value.homeKey) }
+
+        let landedIDs = Set(placements.map(\.id))
+        for job in coordinator.queuedSlotJobs() where !landedIDs.contains(job.id) {
+            // Covers an install whose app published just before its landing
+            // record was written; resolved by bundle id below.
+            placements.append(Placement(id: job.id, bundleID: job.bundleID, homeKey: nil))
         }
 
-        for candidate in candidates {
-            let blank = Self.installReservation(for: candidate.id)
+        for placement in placements {
+            let blank = Self.installReservation(for: placement.id)
             // No blank means an update, which already sits at its own icon.
             guard layout.slot(of: blank) != nil else {
-                if coordinator.pendingLanding[candidate.id] != nil {
-                    coordinator.acknowledgeLanding(candidate.id)
+                if coordinator.pendingLanding[placement.id] != nil {
+                    coordinator.acknowledgeLanding(placement.id)
                 }
                 continue
             }
-            // Prefer the exact key captured at install time, then the bundle
-            // id, then — since a source lists a different id from the one the
-            // built app reports — the one new key still unplaced.
+
             var key: String?
-            if let exact = candidate.homeKey, layout.slot(of: .app(exact)) == nil {
+            if let exact = placement.homeKey, layout.slot(of: .app(exact)) == nil {
                 key = exact
-            } else if let byBundle = keyByBundle[candidate.bundleID],
+            } else if let byBundle = keyByBundle[placement.bundleID],
                       layout.slot(of: .app(byBundle)) == nil {
                 key = byBundle
-            } else if candidate.homeKey == nil || keyByBundle[candidate.bundleID] == nil {
+            } else if coordinator.pendingLanding[placement.id] != nil, unplacedKeys.count == 1 {
+                // A source can report a different bundle id than the built
+                // app; with exactly one new key it is unambiguously this
+                // finished install. Never guess among several.
                 key = unplacedKeys.first
             }
+
             guard let key else {
-                // App list has not published the installed app yet; keep the
-                // landing record and its blank for the next sync.
+                // The app list has not published this install yet (or the
+                // match is ambiguous): keep the pie and landing record for
+                // the next sync instead of taking another job's icon.
                 continue
             }
             unplacedKeys.removeAll { $0 == key }
             layout.replace(blank, with: .app(key))
-            if coordinator.pendingLanding[candidate.id] != nil {
-                coordinator.acknowledgeLanding(candidate.id)
+            if coordinator.pendingLanding[placement.id] != nil {
+                coordinator.acknowledgeLanding(placement.id)
             }
         }
         layout.removeEmptyPages()

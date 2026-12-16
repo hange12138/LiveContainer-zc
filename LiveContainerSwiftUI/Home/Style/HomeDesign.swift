@@ -506,6 +506,13 @@ enum HomeDesign {
     /// a folder, and how much longer over a folder before the folder opens to
     /// take it at a place of its choosing.
     static let mergeDelay = Duration.milliseconds(320)
+    // Pages have a wider pitch than the dock and widgets interleave, so the
+    // page uses a tighter central folder arm and gives way as soon as the
+    // finger leaves that core (unless a folder is already armed and the
+    // finger only jitters inside its keep band).
+    static let pageMergeZone = 0.42
+    static let pageMergeKeepZone = 0.54
+    static let pageMergeDelay = Duration.milliseconds(240)
     static let folderHoverOpenDelay = Duration.milliseconds(650)
     /// The glass a new folder would be, growing behind the icon it would
     /// hold, and how small that icon gets inside it.
