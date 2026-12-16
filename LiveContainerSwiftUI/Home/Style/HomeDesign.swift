@@ -494,6 +494,14 @@ enum HomeDesign {
     /// The tighter overlap required when the finger is let go at once without
     /// the hover timer, so a quick drop beside an icon doesn't make a folder.
     static let releaseMergeZone = 0.4
+    /// How far from an icon's center the page holds still instead of sliding
+    /// its icons out of the way. Approaching an icon the page must not reflow
+    /// at once: the target would leave from under the finger before the hover
+    /// below could start, which made folders nearly impossible to form, while
+    /// the dock — whose icons only give way after a delay — stayed easy.
+    /// It stays inside half the gap between two icons so a finger in the gap
+    /// still makes the page give way and an icon can be dropped between two.
+    static let mergeHoldZone = 0.58
     /// How long a dragged icon hovers over another before they'd make or fill
     /// a folder, and how much longer over a folder before the folder opens to
     /// take it at a place of its choosing.

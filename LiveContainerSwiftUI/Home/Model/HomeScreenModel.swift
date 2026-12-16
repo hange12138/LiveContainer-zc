@@ -282,12 +282,12 @@ final class HomeScreenModel {
         return placements
     }
 
-    /// How many pages there are to swipe through, including pages apps being
-    /// downloaded/installed will land on. Parallel queue downloads each take
-    /// a slot, so count them rather than only the single legacy install.
+    /// How many pages there are to swipe through. A queued download already
+    /// holds a blank place in the layout, so it counts through `pages`; only
+    /// the legacy single install (a file or link) needs a page counted here.
     var pageCount: Int {
         let layout = displayedLayout
-        var extraSlots = coordinator.queuedSlotJobs().count
+        var count = layout.pages.count
 
         if coordinator.isInstalling {
             let activeInQueue = coordinator.activeSourceBundleID
@@ -295,25 +295,75 @@ final class HomeScreenModel {
             let updatesExisting = coordinator.activeSourceBundleID.map { bundleID in
                 apps.values.contains { $0.bundleIdentifier == bundleID }
             } ?? false
-            if !activeInQueue && !updatesExisting {
-                extraSlots += 1
-            }
-        }
-
-        var count = layout.pages.count
-        if extraSlots > 0 {
-            var working = layout
-            var lastPage: Int?
-            for _ in 0..<extraSlots {
-                let slot = working.nextFreeSlot
-                lastPage = slot.page
-                working.append(.app(""))
-            }
-            if let page = lastPage {
+            if !activeInQueue && !updatesExisting, let page = layout.nextFreeSlot.page {
                 count = max(count, page + 1)
             }
         }
         return max(count, 1)
+    }
+
+    /// The id prefix of the blank that holds a queued download's place.
+    static let installReservationPrefix = "installing:"
+
+    /// The blank holding `jobID`'s place while it downloads.
+    static func installReservation(for jobID: UUID) -> HomeItem {
+        .blank(installReservationPrefix + jobID.uuidString)
+    }
+
+    /// Reserves a place for every queued download and drops the places whose
+    /// download ended, so each pie sits in a real, stable slot and the icon
+    /// it installs lands there instead of at the next free slot.
+    func syncInstallReservations() {
+        // Never re-lay the page out under a finger.
+        guard drag == nil, !isDropping else { return }
+        var updated = layout
+        guard applyInstallReservations(in: &updated) else { return }
+        withAnimation(HomeDesign.reflow) {
+            layout = updated
+        }
+        HomeLayoutStorage.save(updated)
+    }
+
+    /// Adds the blanks the queue needs and removes the ones it no longer
+    /// does. Returns whether the layout changed.
+    @discardableResult
+    private func applyInstallReservations(in layout: inout HomeLayout) -> Bool {
+        let before = layout
+        let jobs = coordinator.queuedSlotJobs()
+        let wanted = Set(jobs.map { Self.installReservationPrefix + $0.id.uuidString })
+
+        for page in layout.pages.indices {
+            layout.pages[page].removeAll { item in
+                guard case .blank(let id) = item else { return false }
+                return id.hasPrefix(Self.installReservationPrefix) && !wanted.contains(id)
+            }
+        }
+
+        let installed = Set(DataManager.shared.model.apps.map(\.bundleIdentifier))
+        for job in jobs where !installed.contains(job.bundleID) {
+            let blank = Self.installReservation(for: job.id)
+            guard layout.slot(of: blank) == nil else { continue }
+            layout.append(blank)
+        }
+        layout.removeEmptyPages()
+        return layout != before
+    }
+
+    /// Turns a reservation back into the icon it held a place for, once that
+    /// app is on the screen: the icon moves from wherever the install put it
+    /// into its pie's place.
+    private func settleInstallReservations(in layout: inout HomeLayout) {
+        var keyByBundle: [String: String] = [:]
+        for app in DataManager.shared.model.apps {
+            guard let key = app.homeKey, keyByBundle[app.bundleIdentifier] == nil else { continue }
+            keyByBundle[app.bundleIdentifier] = key
+        }
+        for job in coordinator.downloadJobs {
+            let blank = Self.installReservation(for: job.id)
+            guard let key = keyByBundle[job.bundleID], layout.slot(of: blank) != nil else { continue }
+            layout.replace(blank, with: .app(key))
+        }
+        layout.removeEmptyPages()
     }
 
     /// Brings the layout in line with the apps the Home Screen shows: new
@@ -337,6 +387,10 @@ final class HomeScreenModel {
 
         var updated = layout
         updated.reconcile(withAppKeys: keys)
+        // An app that just finished installing goes into the place its pie
+        // held, not the next free slot the reconcile appended it to.
+        settleInstallReservations(in: &updated)
+        applyInstallReservations(in: &updated)
         if updated != layout {
             withAnimation(HomeDesign.reflow) {
                 layout = updated

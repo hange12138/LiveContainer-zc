@@ -91,19 +91,14 @@ extension AppLaunchCoordinator {
         downloadJobs.first { $0.bundleID == bundleID && $0.isActive }
     }
 
-    /// Jobs that take a Home Screen slot, in the order they will land: ones
-    /// whose download finished come first (earliest first), because each will
-    /// install — and claim the next free slot — in that order; the rest keep
-    /// enqueue order.
+    /// Jobs that take a Home Screen slot, in a stable enqueue order: each one
+    /// keeps the place it was given while downloading, and its icon lands in
+    /// that same place when it installs. Which one installs first is decided
+    /// separately, by which download finished first.
     func queuedSlotJobs() -> [NCDownloadJob] {
-        downloadJobs.filter { !$0.isUpdate && $0.isActive }.sorted { a, b in
-            switch (a.readyAt, b.readyAt) {
-            case let (x?, y?): return x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            case (nil, nil): return a.order < b.order
-            }
-        }
+        downloadJobs
+            .filter { !$0.isUpdate && $0.isActive }
+            .sorted { $0.order < $1.order }
     }
 
     /// Enqueues a source download. Several may run concurrently; installs are

@@ -123,6 +123,11 @@ struct HomeScreenView: View {
         .homePresentations(zoomNamespace: zoomNamespace)
         .homeRouting(router, onRoute: model.handle)
         .onReceive(model.appsPublisher, perform: model.syncApps)
+        // A download starting or ending reserves (or frees) its Home Screen
+        // place at once, so its pie sits where its icon will land.
+        .onChange(of: coordinator.downloadJobs.map(\.id)) { _, _ in
+            model.syncInstallReservations()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .LCPhoneSplitDidChange)) { _ in
             model.phoneSplitDidChange()
         }

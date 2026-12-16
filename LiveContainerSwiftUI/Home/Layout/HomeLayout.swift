@@ -153,6 +153,29 @@ struct HomeLayout: Codable, Equatable, Sendable {
         }
     }
 
+    /// Puts `other` where `item` is, taking `other` out from wherever else it
+    /// was first so it can't appear twice. An installing app turns the blank
+    /// that kept its place back into its icon here.
+    @discardableResult
+    mutating func replace(_ item: HomeItem, with other: HomeItem) -> Bool {
+        guard slot(of: item) != nil else { return false }
+        if item != other { remove(other) }
+        guard let slot = slot(of: item) else { return false }
+        switch slot {
+        case .page(let page, let index):
+            guard page < pages.count, index < pages[page].count else { return false }
+            pages[page][index] = other
+        case .dock(let index):
+            guard index < dock.count else { return false }
+            dock[index] = other
+        case .folder(let id, let index):
+            guard var folder = folders[id], index < folder.items.count else { return false }
+            folder.items[index] = other
+            folders[id] = folder
+        }
+        return true
+    }
+
     /// Puts an item at a slot, moving the icons after it along. A page that
     /// overflows pushes its last icon onto the start of the next page, adding
     /// one when needed. A position past the end of a page, the dock or a

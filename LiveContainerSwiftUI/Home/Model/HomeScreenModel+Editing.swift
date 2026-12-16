@@ -128,18 +128,37 @@ extension HomeScreenModel {
             pendingTarget = nil
             scheduleMerge(into: candidate)
         } else {
-            cancelMerge()
-            rememberPlace(of: center, metrics: metrics)
-            let target = dropSlot(at: center, metrics: metrics)
-            // On a page the icon takes the place under the finger at once, so
-            // the page never packs itself in order on the way to a place put
-            // down by hand. The dock and other pages still wait a moment.
-            if case .page = target {
-                if target != drag?.target {
-                    move(to: target)
+            // Near an icon but not close enough to join yet: hold the page
+            // still. Reflowing here slides that icon out from under the
+            // finger before the merge hover can start, which is exactly why
+            // folders were so hard to make on a page while the dock (whose
+            // icons only give way after a delay) was easy. A merge that is
+            // already lit stays lit while the finger stays near that same
+            // icon, so a small wobble doesn't restart the wait.
+            let hold = mergeCandidate(at: center, metrics: metrics,
+                                      zoneScale: HomeDesign.mergeHoldZone)
+            if let hold {
+                if drag?.mergeTarget != hold {
+                    cancelMerge()
                 }
+                reflowTask?.cancel()
+                reflowTask = nil
+                pendingTarget = nil
             } else {
-                scheduleReflow(to: target)
+                cancelMerge()
+                rememberPlace(of: center, metrics: metrics)
+                let target = dropSlot(at: center, metrics: metrics)
+                // On a page the icon takes the place under the finger at once,
+                // so the page never packs itself in order on the way to a place
+                // put down by hand. The dock and other pages still wait a
+                // moment.
+                if case .page = target {
+                    if target != drag?.target {
+                        move(to: target)
+                    }
+                } else {
+                    scheduleReflow(to: target)
+                }
             }
         }
         updatePageTurn(at: finger, metrics: metrics)
