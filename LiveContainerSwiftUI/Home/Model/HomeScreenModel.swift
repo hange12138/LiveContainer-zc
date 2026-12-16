@@ -435,10 +435,12 @@ final class HomeScreenModel {
         apps = lookup
 
         var updated = layout
-        updated.reconcile(withAppKeys: keys)
-        // An app that just finished installing goes into the place its pie
-        // held, not the next free slot the reconcile appended it to.
+        // Settle finished downloads BEFORE reconciling: the blank becomes its
+        // app in place, so reconcile sees that key as already placed and does
+        // not append it at the end first (which moved every icon and replayed
+        // a second animation — the "installed icon jumps and icons scatter").
         settleInstallReservations(in: &updated)
+        updated.reconcile(withAppKeys: keys)
         applyInstallReservations(in: &updated)
         if updated != layout {
             withAnimation(HomeDesign.reflow) {

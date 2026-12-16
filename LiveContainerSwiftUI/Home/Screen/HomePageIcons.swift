@@ -141,7 +141,12 @@ struct HomePageIcons: View {
     /// it was skipped mid-drag) we compute sequential free slots on a working
     /// copy, so the pies are still shown and never stacked.
     private func queuePlaceholders(in layout: HomeLayout) -> [HomeQueuePlacement] {
-        let jobs = coordinator.queuedSlotJobs()
+        // Once the app is in the model its real icon replaces the reservation
+        // in the same pass; don't keep drawing a pie for it, which would fall
+        // back to a free slot after the blank became an icon and look like it
+        // jumped.
+        let installed = Set(model.apps.values.map(\.bundleIdentifier))
+        let jobs = coordinator.queuedSlotJobs().filter { !installed.contains($0.bundleID) }
         var working = layout
         return jobs.map { job in
             let blank = HomeScreenModel.installReservation(for: job.id)

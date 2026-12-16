@@ -509,11 +509,15 @@ enum HomeDesign {
     /// delayed; this gives pages the same stable window. Still short of the
     /// midpoint gap, so a fast move between icons leaves the zone and reorders
     /// as before.
-    static let mergeArmZone = 0.66
+    static let mergeArmZone = 0.7
+    /// Once a merge hover has started, the finger may wander a little wider
+    /// without cancelling it: hysteresis that stops a small wobble from
+    /// restarting the timer (which made folders feel just out of reach).
+    static let mergeKeepZone = 0.84
     /// How long a dragged icon hovers over another before they'd make or fill
     /// a folder, and how much longer over a folder before the folder opens to
     /// take it at a place of its choosing.
-    static let mergeDelay = Duration.milliseconds(320)
+    static let mergeDelay = Duration.milliseconds(280)
     static let folderHoverOpenDelay = Duration.milliseconds(650)
     /// The glass a new folder would be, growing behind the icon it would
     /// hold, and how small that icon gets inside it.
