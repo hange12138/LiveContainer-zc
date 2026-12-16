@@ -90,12 +90,15 @@ extension HomeScreenModel {
         if resize.shape != resize.originalShape {
             HomeLayoutStorage.save(settled)
         }
-        Task { @MainActor in
+        folderResizeToken += 1
+        let token = folderResizeToken
+        Task { @MainActor [weak self] in
             // As long as the spring takes to come to rest.
             try? await Task.sleep(for: .seconds(0.45))
             // A folder never stays between its shapes: once the spring has
             // come to rest its handle is let go of, whatever else went on.
-            guard folderResize?.isSettling == true else {
+            guard let self, self.folderResizeToken == token,
+                  self.folderResize?.isSettling == true else {
                 return
             }
             // The tile has come to rest exactly on the icon. Let the resize go
@@ -105,8 +108,8 @@ extension HomeScreenModel {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                folderResize = nil
-                folderResizePreview = nil
+                self.folderResize = nil
+                self.folderResizePreview = nil
             }
         }
     }

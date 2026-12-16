@@ -19,6 +19,9 @@ extension HomeScreenModel {
             return
         }
         isFolderLetOut = false
+        // Picture the Home Screen before the folder covers it: the snapshot
+        // becomes the folder's blurred backdrop in the window layer.
+        HomeWallpaperLayer.shared.prepareFolderBackdrop()
         if openFolderID == id && !isFolderShown {
             withAnimation(HomeDesign.folderZoom) {
                 isFolderShown = true

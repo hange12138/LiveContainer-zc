@@ -7,9 +7,11 @@ import SwiftUI
 
 /// What goes over the wallpaper the Home Screen shows behind everything, once
 /// the wallpaper itself is drawn at the bottom of the window
-/// (HomeWallpaperLayer): the photo's dimming in Dark Mode, and the blurred
-/// copy that fades in as search comes in on iPhone. The sharp photo is left to
-/// the window, so the zoom that opens a screen never scales it.
+/// (HomeWallpaperLayer): the blurred copy that fades in as search comes in on
+/// iPhone, plus the photo and its Dark Mode dimming only until the window
+/// layer is up. The sharp photo and dimming are left to the window layer, so
+/// the zoom that opens a screen scales them with the wallpaper, not with the
+/// Home Screen.
 struct HomeWallpaperOverlay: View {
     /// Whether the wallpaper is up in the window under this, which it may not
     /// be yet, or at all on a screen it can't fill: until then the photo is
@@ -38,8 +40,14 @@ struct HomeWallpaperOverlay: View {
                         .opacity(model.searchBackdropPresence)
                 }
 
-                Color.black
-                    .opacity(isDimmed ? HomeDesign.wallpaperDimming : 0)
+                // Once the photo is in the window, its Dark Mode dimming is
+                // drawn with it there (HomeWallpaperLayer), so the icon zoom
+                // scales the dimming with the photo rather than with the
+                // Home Screen.
+                if !isBackdropUp {
+                    Color.black
+                        .opacity(isDimmed ? HomeDesign.wallpaperDimming : 0)
+                }
             }
             .clipped()
             .animation(HomeDesign.modeChange, value: model.isSearching)

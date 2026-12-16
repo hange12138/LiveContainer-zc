@@ -41,18 +41,39 @@ extension HomeScreenModel {
         guard isEditing else {
             return
         }
+        // Let go of every pending drag, drop, merge and page-turn first. A
+        // delayed task firing after edit mode ended could otherwise put an
+        // icon back into a drag, or leave the folder's resize settling and
+        // editing unable to finish.
+        stopPageTurn()
+        reflowTask?.cancel()
+        reflowTask = nil
+        folderLeaveTask?.cancel()
+        folderLeaveTask = nil
+        mergeTask?.cancel()
+        mergeTask = nil
+        pendingTarget = nil
+        pendingMerge = nil
+        blockedMerge = nil
+        menuDragItem = nil
+        isMenuDragging = false
         if drag != nil {
             commitDrop()
+        } else {
+            isDropping = false
+            isDroppingIntoFolder = false
         }
         if let resize = widgetResize {
             widgetResizeEnded(resize.item)
         }
         // A folder still springing into place is done with, so its handle is
-        // never left holding a finished drag.
+        // never left holding a finished drag. The token also stops its old
+        // settle task from clearing a future resize.
         if let resize = folderResize {
             if !resize.isSettling {
                 folderResizeEnded(resize.item)
             }
+            folderResizeToken += 1
             folderResize = nil
             folderResizePreview = nil
         }

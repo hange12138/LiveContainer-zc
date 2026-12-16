@@ -17,25 +17,41 @@ struct HomeScreenView: View {
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @Environment(OnboardingModel.self) private var onboarding
     @Environment(WallpaperStore.self) private var wallpaper
+    @Environment(SystemAppearance.self) private var system
     /// Whether the photo is up in the window under the Home Screen, which it
     /// is drawn here in full until.
     @State private var isBackdropUp = false
     @Namespace private var zoomNamespace
 
     var body: some View {
-        // The wallpaper is drawn at the bottom of the window, of which the
-        // Home Screen draws only the dimming and the blur over it: a screen
-        // opened over the Home Screen zooms with the system's zoom, which
-        // scales the view it opens out of. The wallpaper isn't in that view,
-        // so it stays where it is, as it does on iOS.
+        // The wallpaper, its Dark Mode dimming and an open folder's blurred
+        // backdrop are drawn at the bottom of the window; the Home Screen
+        // draws only search's blur over them (or the photo itself until the
+        // layer is up). A screen opened over the Home Screen zooms with the
+        // system's zoom, which scales this view, so keeping those effects out
+        // of it lets them follow the wallpaper's own slight zoom instead.
+        let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && system.isDark
         homeScreen
             .background {
                 HomeWallpaperOverlay(isBackdropUp: isBackdropUp)
-                HomeWallpaperLayerHost(image: wallpaper.image) { isUp in
+                HomeWallpaperLayerHost(
+                    image: wallpaper.image,
+                    dimmed: isDimmed,
+                    folderShown: model.isFolderShown
+                ) { isUp in
                     if isBackdropUp != isUp {
                         isBackdropUp = isUp
                     }
                 }
+            }
+            .onChange(of: model.presentedScreen?.id) { _, screenID in
+                // Opening a screen over the Home Screen zooms the Home Screen
+                // out of its icon. The wallpaper, under the Home Screen, is
+                // enlarged slightly with that zoom, and comes back with it.
+                HomeWallpaperLayer.shared.setScreenZoom(progress: screenID == nil ? 0 : 1, animated: true)
+            }
+            .onAppear {
+                HomeWallpaperLayer.shared.setScreenZoom(progress: model.presentedScreen == nil ? 0 : 1, animated: false)
             }
     }
 

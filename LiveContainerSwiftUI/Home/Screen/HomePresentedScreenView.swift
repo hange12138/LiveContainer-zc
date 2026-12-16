@@ -23,10 +23,16 @@ struct HomePresentedScreenView: View {
     /// This screen's whole size, measured on iPad only and handed down as
     /// `presentedScreenSize`. It stays nil on iPhone.
     @State private var size: CGSize?
-    /// How far the screen follows a finger swiping in from the trailing edge,
-    /// mirroring the system's leading-edge back gesture.
-    @State private var rightEdgeDragOffset: CGFloat = 0
+    /// How far the trailing-edge swipe has pulled the screen back toward its
+    /// icon: 0 is open over the Home Screen, 1 is collapsed onto the icon.
+    @State private var rightEdgeProgress: CGFloat = 0
+    /// Whether a passed swipe is finishing its collapse into the icon.
+    @State private var isRightEdgeDismissing = false
+    @State private var measuredSize: CGSize = .zero
+
     var body: some View {
+        let transform = collapseTransform
+
         Group {
             switch screen {
             case .settings:
@@ -59,42 +65,147 @@ struct HomePresentedScreenView: View {
         // A screen presented over the Home Screen doesn't keep the tint given
         // the window's root, so it's given again for buttons and links.
         .tint(AppAccent.color)
-        // Right-edge swipe: a UIKit screen-edge recogniser is installed on the
-        // window so it never competes with the system's leading-edge back /
-        // zoom-dismiss gesture. The whole screen (opaque background included)
-        // follows the finger, and releasing past the threshold dismisses with
-        // the same zoom transition.
-        .offset(x: rightEdgeDragOffset)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { measuredSize = proxy.size }
+                    .onChange(of: proxy.size) { _, newSize in measuredSize = newSize }
+            }
+            .ignoresSafeArea()
+        }
+        // Trailing-edge swipe: a UIKit screen-edge recogniser is installed on
+        // the window so it never competes with the system's leading-edge back /
+        // zoom-dismiss gesture. The screen itself follows the finger, shrinking
+        // and travelling toward its icon with rounded corners, the same path
+        // the icon's zoom takes: from the whole screen down into the icon.
+        // Letting go past the threshold finishes into the icon and closes,
+        // otherwise it springs back to fill the screen.
+        .clipShape(
+            RoundedRectangle(cornerRadius: transform.cornerRadius, style: .continuous)
+        )
+        .scaleEffect(x: transform.scaleX, y: transform.scaleY, anchor: .center)
+        .offset(x: transform.offset.x, y: transform.offset.y)
         .background {
             RightEdgePanInstaller(
                 enabled: supportsRightEdgeClose,
                 onChanged: { translation in
-                    let x = min(0, translation.x)
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        rightEdgeDragOffset = x
-                    }
+                    guard !isRightEdgeDismissing else { return }
+                    updateRightEdge(translation)
                 },
                 onEnded: { translation, velocity in
-                    let width = max(UIScreen.main.bounds.width, 320)
-                    let passed = -min(0, translation.x) > width * 0.28 || velocity < -650
+                    guard !isRightEdgeDismissing else { return }
+                    let width = max(screenSize.width, 320)
+                    let dragged = min(max(-min(0, translation.x), 0), width)
+                    let progress = min(dragged / (width * collapseDistanceShare), 1)
+                    let passed = progress > collapseThreshold || velocity < -650
                     if passed {
-                        model.goHome()
+                        finishRightEdgeDismissal()
                     } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                            rightEdgeDragOffset = 0
-                        }
+                        cancelRightEdgeDismissal()
                     }
                 },
                 onCancelled: {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                        rightEdgeDragOffset = 0
-                    }
+                    guard !isRightEdgeDismissing else { return }
+                    cancelRightEdgeDismissal()
                 }
             )
             .frame(width: 0, height: 0)
         }
+    }
+
+    /// The screen size, measured full-screen, with the window's size as a
+    /// fallback before the first layout.
+    private var screenSize: CGSize {
+        if measuredSize.width > 0, measuredSize.height > 0 {
+            return measuredSize
+        }
+        let bounds = UIScreen.main.bounds
+        return bounds.size
+    }
+
+    /// The share of the screen's width a full trailing-edge swipe travels.
+    private let collapseDistanceShare: CGFloat = 0.62
+    /// The share of the collapse at which letting go closes the screen.
+    private let collapseThreshold: CGFloat = 0.28
+
+    /// How the screen is drawn while the trailing-edge swipe pulls it back
+    /// into its icon: scaled down to the icon's size, moved onto the icon's
+    /// center and rounded like it. At progress 1 this is the icon's own frame.
+    private var collapseTransform: (scaleX: CGFloat, scaleY: CGFloat, offset: CGPoint, cornerRadius: CGFloat) {
+        let p = min(max(rightEdgeProgress, 0), 1)
+        guard p > 0 else {
+            return (1, 1, .zero, 0)
+        }
+        let screen = screenSize
+        let width = max(screen.width, 1)
+        let height = max(screen.height, 1)
+        let icon = collapseTargetFrame(in: screen)
+        let targetScaleX = min(max(icon.width / width, 0.01), 1)
+        let targetScaleY = min(max(icon.height / height, 0.01), 1)
+        let scaleX = 1 + (targetScaleX - 1) * p
+        let scaleY = 1 + (targetScaleY - 1) * p
+        let screenCenter = CGPoint(x: width / 2, y: height / 2)
+        let offset = CGPoint(
+            x: (icon.midX - screenCenter.x) * p,
+            y: (icon.midY - screenCenter.y) * p
+        )
+        // The corner radius is applied before the non-uniform scale, so
+        // divide it out to land on the icon's rounded corner on screen.
+        let targetRadius = min(icon.width, icon.height) * HomeDesign.iconCornerFraction
+        let averageScale = max((scaleX + scaleY) / 2, 0.001)
+        let cornerRadius = min(targetRadius * p / averageScale, min(width, height) / 2)
+        return (scaleX, scaleY, offset, cornerRadius)
+    }
+
+    /// Where the screen collapses into: its source icon on the Home Screen if
+    /// it's still there, otherwise an icon-sized square in the center.
+    private func collapseTargetFrame(in screen: CGSize) -> CGRect {
+        if let frame = model.iconFrame(of: screen.sourceItem) {
+            return frame
+        }
+        let side = min(max(min(screen.width, screen.height) * 0.16, 44), 96)
+        return CGRect(x: (screen.width - side) / 2, y: (screen.height - side) / 2, width: side, height: side)
+    }
+
+    private func updateRightEdge(_ translation: CGPoint) {
+        let width = max(screenSize.width, 320)
+        let dragged = max(0, -min(0, translation.x))
+        let progress = min(max(dragged / (width * collapseDistanceShare), 0), 1)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            rightEdgeProgress = progress
+        }
+        // The wallpaper is under the Home Screen rather than in it, so it
+        // doesn't get the system zoom; follow the swipe with its own slight
+        // zoom, returning from enlarged toward rest as the screen collapses.
+        HomeWallpaperLayer.shared.setScreenZoom(progress: 1 - progress, animated: false)
+    }
+
+    private func finishRightEdgeDismissal() {
+        isRightEdgeDismissing = true
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+            rightEdgeProgress = 1
+        }
+        HomeWallpaperLayer.shared.setScreenZoom(progress: 0, animated: true, duration: 0.30)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.29) {
+            guard isRightEdgeDismissing else { return }
+            // The screen already sits exactly on its icon, so hand it over
+            // without playing a second dismissal animation behind it.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                model.goHome()
+            }
+        }
+    }
+
+    private func cancelRightEdgeDismissal() {
+        isRightEdgeDismissing = false
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            rightEdgeProgress = 0
+        }
+        HomeWallpaperLayer.shared.setScreenZoom(progress: 1, animated: true, duration: 0.34)
     }
 
     private func sizeChanged(_ newSize: CGSize) {

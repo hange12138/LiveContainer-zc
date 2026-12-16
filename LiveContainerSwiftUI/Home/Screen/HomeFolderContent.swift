@@ -45,12 +45,14 @@ struct HomeFolderContent: View {
         let pageItems = Array(folder.items.dropFirst(page * HomeFolder.iconsPerPage).prefix(HomeFolder.iconsPerPage))
 
         ZStack(alignment: .topLeading) {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(HomeDesign.folderDim))
-                .opacity(isShown ? 1 : 0)
+            // The blurred backdrop behind the folder is drawn in the window,
+            // under the wallpaper (HomeWallpaperLayer), so it doesn't scale
+            // with the Home Screen view when a screen opens from the folder.
+            // This is only the clear area that takes a tap to close.
+            Color.clear
                 .contentShape(.rect)
                 .onTapGesture(perform: model.closeFolder)
+                .opacity(isShown ? 1 : 0)
                 .accessibilityLabel("zc.home.closeFolder".loc)
                 .accessibilityAddTraits(.isButton)
 

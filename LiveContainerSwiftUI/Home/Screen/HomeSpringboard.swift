@@ -34,10 +34,7 @@ struct HomeSpringboard: View {
                 // them as they are.
                 HomePagesView(metrics: metrics, zoomNamespace: zoomNamespace)
                     .scaleEffect(1 - (1 - HomeDesign.searchScale) * model.searchBackdropPresence)
-                    // An open folder blurs the Home Screen more lightly than
-                    // search does, so what's behind it still reads.
-                    .blur(radius: HomeDesign.searchBlur * model.searchBackdropPresence
-                          * (model.isFolderShown ? HomeDesign.folderBackdropBlur : 1))
+                    .blur(radius: HomeDesign.searchBlur * model.searchBackdropPresence)
 
                 // The dock only fades away as search comes in on iPhone, as on
                 // iOS. Blurring or shrinking glass makes it redraw unevenly
@@ -65,6 +62,14 @@ struct HomeSpringboard: View {
                 }
                 .opacity(1 - model.searchPresence)
             }
+            // An open folder shows the Home Screen blurred behind it. That
+            // blurred backdrop lives under this view, in the window with the
+            // wallpaper (HomeWallpaperLayer), so it follows the wallpaper's
+            // slight zoom when a screen opens from inside the folder instead
+            // of scaling with the Home Screen. The Home Screen itself steps
+            // out of the way while the folder is open.
+            .opacity(model.isFolderShown ? 0 : 1)
+            .animation(HomeDesign.folderZoom, value: model.isFolderShown)
             .accessibilityHidden(model.isFolderShown)
 
             HomeFolderView(metrics: metrics, zoomNamespace: zoomNamespace)

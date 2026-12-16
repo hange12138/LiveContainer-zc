@@ -55,6 +55,17 @@ struct HomeLiftedFolderCopy: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .homeFolderGlass(cornerRadius: radius)
         .clipShape(.rect(cornerRadius: radius, style: .continuous))
+        // The folder's minus badge travels with it while dragged in edit mode,
+        // as an app icon's does.
+        .overlay(alignment: .topLeading) {
+            if model.isEditing && !model.isDroppingIntoFolder {
+                let inset = shape == .icon
+                    ? HomeDesign.minusBadgeInset
+                    : HomeWidgetDesign.minusBadgeInset
+                HomeMinusBadge(title: title, action: {})
+                    .position(x: inset, y: inset)
+            }
+        }
         // The name rides along while it fades, laid out under the tile as it
         // is at rest, so the fade matches an app icon's instead of cutting.
         .overlay(alignment: .top) {

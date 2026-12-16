@@ -17,13 +17,18 @@ struct HomeScreenPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            // The zoom transition scales whatever it leaves behind as well,
-            // wallpaper included, so the Home Screen hands its wallpaper to
-            // another window while a screen covers it (HomeWallpaperWindow),
-            // and this zoom moves only the icons and the dock.
+            // The zoom transition scales the Home Screen view it leaves
+            // behind. The wallpaper, its Dark Mode dimming and an open
+            // folder's blurred backdrop live below that view in the window
+            // (HomeWallpaperLayer), so this zoom moves only the icons and the
+            // dock, while the wallpaper follows with its own slight zoom.
             content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
                     .navigationTransition(.zoom(sourceID: screen.id, in: zoomNamespace))
+                    // Clear behind the screen so a trailing-edge swipe that
+                    // shrinks it toward its icon shows the Home Screen, not a
+                    // black cover, as the leading-edge zoom dismissal does.
+                    .presentationBackground(.clear)
             }
         } else if SharedModel.isPhone {
             content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in

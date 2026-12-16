@@ -117,13 +117,16 @@ struct HomeIconCell: View {
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
         .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
-        .contextMenu {
-            HomeIconMenu(item: item, app: app, isRecent: isRecent)
-        }
+        // In edit mode the icon's own drag gesture moves it; the long-press
+        // menu and UIKit drag session stay off so they can't take the first
+        // drag or leave a drag half-finished. They remain available during a
+        // drag begun from the menu.
+        .modifier(HomeIconContextMenu(item: item, app: app, isRecent: isRecent,
+                                     enabled: !model.isEditing || model.isMenuDragging))
         // Lets the icon be dragged out of its menu, which starts edit mode.
         // UIKit draws nothing under the finger: the Home Screen's own lifted
         // icon follows it, through HomeIconDropDelegate.
-        .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
+        .modifier(HomeIconMenuDrag(isEnabled: !isRecent && (!model.isEditing || model.isMenuDragging), provider: menuDragItem))
         .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
@@ -377,5 +380,25 @@ struct HomeIconUpdateProgress: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
+    }
+}
+
+
+/// The icon's long-press menu, switched off while edit mode's own drag is
+/// active so UIKit's menu doesn't compete for the first drag.
+private struct HomeIconContextMenu: ViewModifier {
+    let item: HomeItem
+    let app: LCAppModel?
+    let isRecent: Bool
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.contextMenu {
+                HomeIconMenu(item: item, app: app, isRecent: isRecent)
+            }
+        } else {
+            content
+        }
     }
 }

@@ -167,16 +167,18 @@ struct HomeFolderPlaces {
     /// The places nine icons take on a large tile, three by three.
     private func gridRects() -> [CGRect] {
         let side = min(tileSize.width, tileSize.height)
+        let originX = (tileSize.width - side) / 2
+        let originY = (tileSize.height - side) / 2
         let inset = side * 0.085
         let gap = side * 0.05
-        let cell = (side - inset * 2 - gap * 2) / 3
+        let cell = max((side - inset * 2 - gap * 2) / 3, 0)
         var rects: [CGRect] = []
         for index in 0..<9 {
             let column = Double(index % 3)
             let row = Double(index / 3)
             rects.append(CGRect(
-                x: inset + column * (cell + gap),
-                y: inset + row * (cell + gap),
+                x: originX + inset + column * (cell + gap),
+                y: originY + inset + row * (cell + gap),
                 width: cell,
                 height: cell
             ))

@@ -146,8 +146,12 @@ enum HomeDesign {
     /// what iOS's dark mode dims wallpapers by.
     /// How much of the search's blur an open folder leaves behind it: iOS
     /// softens the Home Screen less for a folder than it does for search.
-    static let folderBackdropBlur = 0.55
-    static let wallpaperDimming = 0.22
+        static let wallpaperDimming = 0.22
+    /// How much larger the wallpaper grows while a screen is open over the
+    /// Home Screen, with the icon zoom.
+    static let wallpaperScreenZoom = 0.04
+    /// The blur of the Home Screen behind an open folder, in points.
+    static let folderBackdropBlurRadius = 9.0
 
     // MARK: Search pill and page dots
 
@@ -480,7 +484,7 @@ enum HomeDesign {
     /// landscape, where the panel moves down under the name instead.
     static let folderShortScreenMargin = 16.0
     /// How dark the blurred Home Screen gets behind an open folder.
-    static let folderDim = 0.3
+    static let folderDim = 0.10
     /// How far beside an open folder a dragged icon can go and still be over
     /// it, and how long it waits further out before the folder closes and
     /// lets it out onto the Home Screen. A folder that opened under a dragged
