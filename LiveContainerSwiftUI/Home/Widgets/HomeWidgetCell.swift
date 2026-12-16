@@ -181,6 +181,9 @@ struct HomeWidgetCell: View {
                 }
             }
             .onChanged(dragChanged)
+            .onEnded { _ in
+                model.iconReleased(item)
+            }
     }
 
     private func dragChanged(_ value: SequenceGesture<LongPressGesture, DragGesture>.Value) {

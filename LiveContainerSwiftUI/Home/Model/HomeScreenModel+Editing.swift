@@ -305,11 +305,13 @@ extension HomeScreenModel {
     /// held and let go without moving opens, as a tap on it does, however long
     /// it was held; anything else that was picked up drops.
     func iconReleased(_ item: HomeItem) {
-        // Another finger letting go of another icon leaves the drag alone.
-        guard drag == nil || drag?.item == item else {
+        // Only the icon actually in hand releases a drag. A release arriving
+        // after the drag has already finished, or from another icon, must not
+        // open a folder or start any other work.
+        guard let drag, drag.item == item, !isDropping else {
             return
         }
-        if case .folder(let id) = item, drag == nil || (drag?.item == item && drag?.hasMoved == false), !isDropping {
+        if case .folder(let id) = item, drag.hasMoved == false {
             cancelDrag()
             openFolder(id)
             return

@@ -420,6 +420,12 @@ struct HomeFolderCell: View {
             .onChanged { value in
                 model.dragChanged(item, finger: value.location, start: value.startLocation)
             }
+            // Also end on the gesture's own end, so a release isn't lost if
+            // the gesture state resets without reporting it, which left the
+            // folder stuck in hand and edit mode unable to finish.
+            .onEnded { _ in
+                model.iconReleased(item)
+            }
     }
 
     /// Opens the app behind one of the folder's icons, as the App Library opens

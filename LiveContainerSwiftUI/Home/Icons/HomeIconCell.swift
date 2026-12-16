@@ -272,6 +272,11 @@ struct HomeIconCell: View {
             .onChanged { value in
                 model.dragChanged(item, finger: value.location, start: value.startLocation)
             }
+            // Also end on the gesture's own end, so a release isn't lost if
+            // the gesture state resets without reporting it.
+            .onEnded { _ in
+                model.iconReleased(item)
+            }
     }
 
     private func menuDragItem() -> NSItemProvider {
