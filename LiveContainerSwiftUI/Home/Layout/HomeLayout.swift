@@ -144,8 +144,12 @@ struct HomeLayout: Codable, Equatable, Sendable {
     /// full page falls back to the last page's next slot / a new page.
     mutating func append(_ item: HomeItem, preferringPage preferred: Int?) {
         if let page = preferred, page >= 0, page < pages.count,
-           fits(pages[page] + [item]), let slot = firstFreeSlot(on: page) {
-            insert(item, at: slot)
+           fits(pages[page] + [item]) {
+            if let slot = firstFreeSlot(on: page) {
+                insert(item, at: slot)
+            } else {
+                insert(item, at: .page(page, index: pages[page].count))
+            }
         } else {
             append(item)
         }
@@ -155,8 +159,12 @@ struct HomeLayout: Codable, Equatable, Sendable {
     /// grid, reading left to right and top to bottom. A widget leaves holes
     /// beside it and icons fill in around it, so the end of the page is not
     /// where a new download belongs — the free place nearest the top is.
-    /// A position that moves no other icon wins; failing that, the earliest
-    /// free place does, and the icons after it shift along by one.
+    ///
+    /// A place that moves no other icon wins. Failing that the page has a
+    /// hole above its last icon (a widget's empty block), and the new icon
+    /// goes into it with the icons after it shifting along by one; a page
+    /// with no such hole returns nil, so it lands at the end and nothing
+    /// else moves.
     func firstFreeSlot(on page: Int) -> HomeSlot? {
         guard page >= 0, page < pages.count else {
             return nil
@@ -169,7 +177,7 @@ struct HomeLayout: Codable, Equatable, Sendable {
             return nil
         }
         var inPlace: (place: Int, index: Int)?
-        var shifting: (place: Int, index: Int)?
+        var hole: (place: Int, index: Int)?
         for index in 0...items.count {
             var probe = items
             probe.insert(.blank(UUID().uuidString), at: index)
@@ -185,14 +193,20 @@ struct HomeLayout: Codable, Equatable, Sendable {
                 if inPlace == nil || place < inPlace!.place {
                     inPlace = (place, index)
                 }
-            } else if shifting == nil || place < shifting!.place {
-                shifting = (place, index)
+            } else if hole == nil || place < hole!.place {
+                hole = (place, index)
             }
         }
-        guard let best = inPlace ?? shifting else {
+        if let inPlace {
+            return .page(page, index: inPlace.index)
+        }
+        // Only a hole above the page's last icon is worth shifting icons
+        // for; otherwise the caller puts the new one at the end.
+        let lastPlace = base.origins.compactMap { $0 }.max() ?? 0
+        guard let hole, hole.place < lastPlace else {
             return nil
         }
-        return .page(page, index: best.index)
+        return .page(page, index: hole.index)
     }
 
     /// Takes an item out, wherever it is, a folder included. The page or
