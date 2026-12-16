@@ -32,7 +32,11 @@ final class HomeSystemAppIcons {
     static let preferences = "com.apple.Preferences"
     static let appStore = "com.apple.AppStore"
 
+    /// Rendered variants that drive a view update when they arrive.
     private var memory: [String: UIImage] = [:]
+    /// Decoded disk images, kept outside observation so a body lookup can
+    /// populate this cache without mutating observed state during update.
+    @ObservationIgnored private let diskImages = NSCache<NSString, UIImage>()
     /// Cache keys with a render currently running.
     @ObservationIgnored private var generating = Set<String>()
 
@@ -51,9 +55,12 @@ final class HomeSystemAppIcons {
         if let memory = memory[key] {
             return memory
         }
-        if let disk = UIImage(contentsOfFile: Self.cacheURL(bundleID: bundleID,
-                                                            dark: dark).path(percentEncoded: false)) {
-            memory[key] = disk
+        if let disk = diskImages.object(forKey: key as NSString) {
+            return disk
+        }
+        let url = Self.cacheURL(bundleID: bundleID, dark: dark)
+        if let disk = UIImage(contentsOfFile: url.path(percentEncoded: false)) {
+            diskImages.setObject(disk, forKey: key as NSString)
             return disk
         }
         return nil
@@ -93,6 +100,7 @@ final class HomeSystemAppIcons {
                 self.generating.remove(key)
                 guard let rendered else { return }
                 self.memory[key] = rendered
+                self.diskImages.setObject(rendered, forKey: key as NSString)
                 Self.persist(rendered, bundleID: bundleID, dark: dark)
             }
         }
