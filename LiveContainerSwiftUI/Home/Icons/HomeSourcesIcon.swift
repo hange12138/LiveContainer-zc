@@ -23,7 +23,8 @@ struct HomeSourcesIcon: View {
     /// Whether the Sources screen is open: its badge shrinks and fades along
     /// with the icon's zoom instead of sitting outside the matched source.
     private var isSourcesOpen: Bool {
-        model.presentedScreen == .sources
+        if case .sources = model.presentedScreen { return true }
+        return false
     }
 
     var body: some View {
