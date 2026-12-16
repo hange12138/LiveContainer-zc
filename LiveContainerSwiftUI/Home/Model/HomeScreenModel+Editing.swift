@@ -113,18 +113,23 @@ extension HomeScreenModel {
     /// it out only makes room, until the icon has moved off it.
     private func followOnHomeScreen(center: CGPoint, finger: CGPoint, metrics: HomeMetrics) {
         bounceDockIfRefusing(at: center, metrics: metrics)
-        rememberPlace(of: center, metrics: metrics)
         let candidate = mergeCandidate(at: center, metrics: metrics)
         if candidate != blockedMerge {
             blockedMerge = nil
         }
         if let candidate, candidate != blockedMerge {
+            // Hovering to join another icon into a folder: hold the page
+            // layout still. Remembering a grid place here would immediately
+            // reflow the icons (the page moves at once), sliding the target
+            // out from under the finger and cancelling the merge hover, which
+            // made icons give way too fast and folders hard to form.
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
             scheduleMerge(into: candidate)
         } else {
             cancelMerge()
+            rememberPlace(of: center, metrics: metrics)
             let target = dropSlot(at: center, metrics: metrics)
             // On a page the icon takes the place under the finger at once, so
             // the page never packs itself in order on the way to a place put

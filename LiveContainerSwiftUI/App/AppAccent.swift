@@ -20,5 +20,8 @@ enum AppAccent {
     @MainActor
     static func tintWindows() {
         UIWindow.appearance().tintColor = uiColor
+        // Switches keep iOS's native green instead of inheriting the brand
+        // tint; this also reaches SwiftUI's bridged Toggle switches.
+        UISwitch.appearance().onTintColor = UIColor.systemGreen
     }
 }

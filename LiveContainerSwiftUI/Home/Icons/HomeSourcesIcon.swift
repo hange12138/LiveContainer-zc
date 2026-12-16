@@ -95,21 +95,34 @@ struct HomeSourcesArtwork: View {
 
     var body: some View {
         ZStack {
-            tileGradient
+            // Liquid-glass tile: the wallpaper blurs through a material base,
+            // under a translucent azure wash and a soft top light.
+            Rectangle().fill(.ultraThinMaterial)
 
-            // The tile's own faint glass light in the upper left, kept low so
-            // the mark stays the only bright shape.
+            tileGradient
+                .opacity(isDark ? 0.82 : 0.74)
+
+            LinearGradient(
+                colors: [Color.white.opacity(0.30), Color.white.opacity(0.04), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
             RadialGradient(
-                colors: [Color.white.opacity(0.14), .clear],
+                colors: [Color.white.opacity(0.22), .clear],
                 center: .topLeading,
                 startRadius: 0,
-                endRadius: size * 0.9
+                endRadius: size * 0.95
             )
 
             NCAppStoreGlyph()
                 .frame(width: size, height: size)
         }
         .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(Color.white.opacity(0.28), lineWidth: 0.7)
+        )
         .clipShape(.rect(cornerRadius: cornerRadius))
         .accessibilityHidden(true)
     }
@@ -117,7 +130,9 @@ struct HomeSourcesArtwork: View {
 
 /// The App Store "A" in normalized tile coordinates, so it stays crisp at
 /// every icon size: two thick round-capped legs crossing just under the top
-/// edge into the mark's split apex, and the crossbar through them.
+/// edge into the mark's split apex, and the crossbar through them. The
+/// coordinates are optically centered (the apex and caps carry different
+/// visual weight, so the box center is not the glyph center).
 private struct NCAppStoreGlyph: View {
     var body: some View {
         Canvas { context, size in
@@ -135,22 +150,23 @@ private struct NCAppStoreGlyph: View {
 
             // Legs: each runs past the other's cap, which makes the rounded
             // split at the apex that the mark is known for.
-            line(p(0.325, 0.700), p(0.540, 0.135))
-            line(p(0.460, 0.135), p(0.675, 0.700))
+            line(p(0.325, 0.775), p(0.540, 0.210))
+            line(p(0.460, 0.210), p(0.675, 0.775))
             // Crossbar, wider than the legs' span, as on the tile.
-            line(p(0.160, 0.530), p(0.840, 0.530))
+            line(p(0.160, 0.605), p(0.840, 0.605))
 
             let style = StrokeStyle(
                 lineWidth: min(sx, sy) * 0.095,
                 lineCap: .round,
                 lineJoin: .round
             )
-            // Translucent white-blue: the tile's blue shows through the mark.
+            // More translucent white-blue than the tile base, so the blue
+            // glass shows through each stroke as on iOS 27.
             let shading = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [Color(red: 0.96, green: 0.98, blue: 1.0).opacity(0.95),
-                                  Color(red: 0.84, green: 0.91, blue: 1.0).opacity(0.92)]),
-                startPoint: p(0.5, 0.12),
-                endPoint: p(0.5, 0.72)
+                Gradient(colors: [Color(red: 0.97, green: 0.99, blue: 1.0).opacity(0.82),
+                                  Color(red: 0.82, green: 0.90, blue: 1.0).opacity(0.68)]),
+                startPoint: p(0.5, 0.20),
+                endPoint: p(0.5, 0.78)
             )
             context.stroke(path, with: shading, style: style)
         }

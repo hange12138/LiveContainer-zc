@@ -59,6 +59,9 @@ struct NCSourcesView: View {
                     appsSegment
                 }
             }
+            // Grouped canvas behind every segment, so white cards and chips
+            // keep their contrast instead of merging into a flat white page.
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("nc.sources.title".loc)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -71,6 +74,7 @@ struct NCSourcesView: View {
                         } label: {
                             Label("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise")
                         }
+                        .foregroundStyle(Color.primary)
                         .disabled(store.entries.isEmpty)
                     }
                 }
@@ -87,6 +91,7 @@ struct NCSourcesView: View {
                     } label: {
                         Label("lc.sources.addSource".loc, systemImage: "plus")
                     }
+                    .foregroundStyle(Color.primary)
                 }
             }
             .onAppear {
@@ -175,19 +180,23 @@ struct NCSourcesView: View {
             }
         } label: {
             Label("nc.sources.sort".loc, systemImage: "line.3.horizontal.decrease.circle")
+                .foregroundStyle(Color.primary)
         }
     }
 
     private var chipsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip(title: "nc.sources.all".loc, iconURL: nil, tint: nil,
+                chip(title: "nc.sources.all".loc,
+                     count: enabledEntries.reduce(0) { $0 + ($1.source?.apps.count ?? 0) },
+                     iconURL: nil, systemImage: "square.grid.2x2", tint: nil,
                      selected: selectedSource == nil) {
                     selectedSource = nil
                 }
-                ForEach(store.entries.filter(\.isEnabled)) { entry in
+                ForEach(enabledEntries) { entry in
                     chip(title: entry.name,
-                         iconURL: entry.source?.iconURL,
+                         count: entry.source?.apps.count,
+                         iconURL: entry.source?.iconURL, systemImage: nil,
                          tint: entry.source?.tintColor,
                          selected: selectedSource == entry.address) {
                         selectedSource = entry.address
@@ -199,7 +208,7 @@ struct NCSourcesView: View {
         }
     }
 
-    private func chip(title: String, iconURL: URL?, tint: Color?, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func chip(title: String, count: Int?, iconURL: URL?, systemImage: String? = nil, tint: Color?, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let iconURL {
@@ -213,10 +222,18 @@ struct NCSourcesView: View {
                     }
                     .frame(width: 18, height: 18)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .semibold))
                 }
                 Text(title)
                     .font(.subheadline.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
+                if let count {
+                    Text("(\(count))")
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .opacity(selected ? 0.85 : 0.55)
+                }
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 7)
