@@ -37,7 +37,8 @@ struct NCSourceAppDetailView: View {
     private var bundleID: String { app.bundleIdentifier }
 
     private var isBusyLive: Bool {
-        coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
+        if coordinator.downloadJob(for: bundleID) != nil { return true }
+        return coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
     }
 
     private var hasUpdateLive: Bool {

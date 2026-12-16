@@ -549,45 +549,34 @@ struct NCSourcesView: View {
         downloadCount = NCDownloadedPackages.load().count
     }
 
-    /// Whether the row for `bundleID` is the one currently installing. The
-    /// active id lives on the global coordinator, not in page state, so
-    /// leaving for the Home Screen and coming back keeps the ring.
+    /// Whether the row for `bundleID` shows a progress ring: either a queued
+    /// parallel download/install job, or the legacy single active install.
     private func isInstalling(_ bundleID: String) -> Bool {
-        coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
-    }
-
-    private func runSourceInstall(bundleID: String, _ work: @escaping () async -> Void) {
-        // Set synchronously so a quick second tap can't start a parallel
-        // install before the coordinator flips its own busy flag, and don't
-        // overwrite the row already running.
-        guard coordinator.activeSourceBundleID == nil, !coordinator.isInstalling else { return }
-        coordinator.activeSourceBundleID = bundleID
-        // Stay here: the row's ring follows the download and install, the same
-        // progress the Home Screen's pie shows when you go back.
-        Task {
-            await work()
-            if coordinator.activeSourceBundleID == bundleID {
-                coordinator.activeSourceBundleID = nil
-            }
-            refreshInstalled()
-            NCSourceUpdateMonitor.shared.refresh()
-        }
+        if coordinator.downloadJob(for: bundleID) != nil { return true }
+        return coordinator.isInstalling && coordinator.activeSourceBundleID == bundleID
     }
 
     private func install(_ app: AltStoreSourceApp, version requested: AltStoreSourceAppVersion? = nil) {
         guard let version = requested ?? app.latestVersion ?? app.versions.first else { return }
         let address = version.downloadURL.absoluteString
-        runSourceInstall(bundleID: app.bundleIdentifier) {
-            await coordinator.install(fromAddress: address, showsDownloadCard: false)
+        Task {
+            await coordinator.enqueueSourceInstall(
+                bundleID: app.bundleIdentifier,
+                name: nil,
+                version: nil,
+                address: address
+            )
         }
     }
 
     private func updateApp(_ item: NCSourceUpdate) {
         guard let address = item.downloadURL?.absoluteString else { return }
-        runSourceInstall(bundleID: item.id) {
-            await coordinator.install(
-                fromAddress: address,
-                showsDownloadCard: false,
+        Task {
+            await coordinator.enqueueSourceInstall(
+                bundleID: item.id,
+                name: nil,
+                version: nil,
+                address: address,
                 policy: .sourceUpdate(bundleIdentifier: item.id)
             )
         }

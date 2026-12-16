@@ -4,11 +4,14 @@
 //
 //  The action control of a source card, update row and detail header, the
 //  way the old LC #46 source page had one shared control:
-//  - while this app is installing, a progress ring; its centre pauses and
-//    resumes the download (install/signing has no pause);
+//  - while this app downloads/waits/installs, a progress ring; its centre
+//    pauses and resumes the download (install/signing has no pause);
 //  - an update available: Update;
 //  - installed and current: Open;
 //  - otherwise: Get.
+//
+//  Parallel downloads are tracked per bundle id by the coordinator queue;
+//  the legacy single-install `isBusy` path remains for file/plist installs.
 //
 
 import SwiftUI
@@ -24,8 +27,18 @@ struct NCSourceActionButton: View {
 
     @Environment(AppLaunchCoordinator.self) private var coordinator
 
+    private var job: NCDownloadJob? {
+        coordinator.downloadJob(for: bundleID)
+    }
+
     var body: some View {
-        if isBusy {
+        if let job {
+            NCSourceProgressRing(
+                download: job.download,
+                installProgress: job.phase == .installing ? Double(coordinator.installProgress) : 0,
+                isWaiting: job.phase == .waiting
+            )
+        } else if isBusy {
             NCSourceProgressRing(download: coordinator.downloadHelper,
                                  installProgress: Double(coordinator.installProgress))
         } else if hasUpdate {
@@ -61,15 +74,19 @@ struct NCSourceActionButton: View {
 struct NCSourceProgressRing: View {
     @ObservedObject var download: DownloadHelper
     let installProgress: Double
+    /// Finished downloading but queued behind another install: indeterminate.
+    var isWaiting: Bool = false
 
     private var downloading: Bool { download.isDownloading }
     private var progress: Double {
-        downloading ? Double(download.downloadProgress) : installProgress
+        if downloading { return Double(download.downloadProgress) }
+        if isWaiting { return 0 }
+        return installProgress
     }
 
     var body: some View {
         Button {
-            // Only a live download pauses; unpacking/signing runs to the end.
+            // Only a live download pauses; waiting/signing runs to the end.
             guard downloading else { return }
             if download.isPaused {
                 download.resumeDownload()
@@ -80,17 +97,21 @@ struct NCSourceProgressRing: View {
             ZStack {
                 Circle()
                     .stroke(AppAccent.color.opacity(0.18), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: max(0.02, min(progress, 1)))
-                    .stroke(AppAccent.color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.easeOut(duration: 0.2), value: progress)
+                if isWaiting {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Circle()
+                        .trim(from: 0, to: max(0.02, min(progress, 1)))
+                        .stroke(AppAccent.color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.2), value: progress)
+                }
 
                 if downloading {
                     Image(systemName: download.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 10, weight: .heavy))
                         .foregroundStyle(AppAccent.color)
-                } else {
+                } else if !isWaiting {
                     ProgressView().controlSize(.mini)
                 }
             }

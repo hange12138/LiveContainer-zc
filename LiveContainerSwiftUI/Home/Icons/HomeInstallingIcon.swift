@@ -19,6 +19,14 @@ struct HomeInstallingIcon: View {
     let metrics: HomeMetrics
     /// The download, while there is one.
     @ObservedObject var download: DownloadHelper
+    /// Serial-queue jobs that finished downloading but haven't started
+    /// signing show an indeterminate wait instead of a frozen install ring.
+    var isWaiting: Bool = false
+    /// Install fraction for the job currently signing. Defaults to the shared
+    /// coordinator progress for the legacy single-install path.
+    var installProgressOverride: Double? = nil
+    /// Cancel action for this specific job; nil cancels the active download.
+    var onCancel: (() -> Void)? = nil
 
     @Environment(AppLaunchCoordinator.self) private var coordinator
 
@@ -30,7 +38,11 @@ struct HomeInstallingIcon: View {
                 .fill(HomeDesign.iconPlaceholder)
                 .frame(width: metrics.iconSize, height: metrics.iconSize)
                 .overlay {
-                    HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
+                    if isWaiting {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
+                    }
                 }
                 .overlay {
                     if download.isDownloading {
@@ -50,9 +62,9 @@ struct HomeInstallingIcon: View {
                     }
                 }
                 .onLongPressGesture(minimumDuration: 0.5) {
-                    // Only a download can be abandoned; signing/installing
+                    // A download or a queued install can be abandoned; signing
                     // already underway runs to its end.
-                    guard download.isDownloading else { return }
+                    guard download.isDownloading || isWaiting else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     askCancel = true
                 }
@@ -62,7 +74,7 @@ struct HomeInstallingIcon: View {
                     titleVisibility: .visible
                 ) {
                     Button("nc.install.cancelDownload".loc, role: .destructive) {
-                        coordinator.cancelActiveDownload()
+                        if let onCancel { onCancel() } else { coordinator.cancelActiveDownload() }
                     }
                     Button("lc.common.cancel".loc, role: .cancel) {}
                 }
@@ -75,7 +87,13 @@ struct HomeInstallingIcon: View {
     }
 
     private var progress: Double {
-        download.isDownloading ? Double(download.downloadProgress) : Double(coordinator.installProgress)
+        if download.isDownloading {
+            return Double(download.downloadProgress)
+        }
+        if isWaiting {
+            return 0
+        }
+        return installProgressOverride ?? Double(coordinator.installProgress)
     }
 
     private var title: String {

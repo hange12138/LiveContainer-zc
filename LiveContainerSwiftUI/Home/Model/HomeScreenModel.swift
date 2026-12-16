@@ -282,12 +282,36 @@ final class HomeScreenModel {
         return placements
     }
 
-    /// How many pages there are to swipe through, including the page an app
-    /// being installed will land on.
+    /// How many pages there are to swipe through, including pages apps being
+    /// downloaded/installed will land on. Parallel queue downloads each take
+    /// a slot, so count them rather than only the single legacy install.
     var pageCount: Int {
-        var count = displayedLayout.pages.count
-        if coordinator.isInstalling, let page = displayedLayout.nextFreeSlot.page {
-            count = max(count, page + 1)
+        let layout = displayedLayout
+        var extraSlots = coordinator.downloadJobs.filter { !$0.isUpdate && $0.isActive }.count
+
+        if coordinator.isInstalling {
+            let activeInQueue = coordinator.activeSourceBundleID
+                .flatMap { coordinator.downloadJob(for: $0) } != nil
+            let updatesExisting = coordinator.activeSourceBundleID.map { bundleID in
+                apps.values.contains { $0.bundleIdentifier == bundleID }
+            } ?? false
+            if !activeInQueue && !updatesExisting {
+                extraSlots += 1
+            }
+        }
+
+        var count = layout.pages.count
+        if extraSlots > 0 {
+            var working = layout
+            var lastPage: Int?
+            for _ in 0..<extraSlots {
+                let slot = working.nextFreeSlot
+                lastPage = slot.page
+                working.append(.app(""))
+            }
+            if let page = lastPage {
+                count = max(count, page + 1)
+            }
         }
         return max(count, 1)
     }

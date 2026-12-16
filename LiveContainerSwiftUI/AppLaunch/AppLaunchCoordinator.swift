@@ -46,6 +46,15 @@ final class AppLaunchCoordinator {
     var activeSourceBundleID: String?
     @ObservationIgnored private var installObserver: NSKeyValueObservation?
 
+    /// Source downloads running in parallel, each with its own helper. The
+    /// Home Screen draws one pie per job. Finished downloads wait here until
+    /// the serial install pump runs them through `installIpaFile`. Downloading
+    /// never sets `isInstalling`, so delete/menu/prompt presentation is
+    /// unaffected until the actual signing/replace critical section.
+    var downloadJobs: [NCDownloadJob] = []
+    /// Single drain task for downloaded jobs; nil when no pump is running.
+    @ObservationIgnored var installPumpTask: Task<Void, Never>?
+
     /// The choices `installReplacePrompt` offers while it is open.
     private(set) var installOptions: [AppReplaceOption] = []
     /// Asks whether a new app replaces an installed app with its bundle ID.

@@ -105,9 +105,25 @@ struct HomePageIcons: View {
                 }
             }
 
-            // An update draws its pie over the app's existing icon (and the
-            // dock copy), so only a genuinely new install takes a free slot.
-            if coordinator.isInstalling && !isUpdatingInstalledApp {
+            // Parallel source downloads: each new app takes its own free slot
+            // and draws its own pie. Slots are computed on a throwaway copy
+            // of the layout so they advance across a full page.
+            ForEach(queuePlaceholders(in: shown), id: \.job.id) { placement in
+                HomeInstallingIcon(
+                    metrics: metrics,
+                    download: placement.job.download,
+                    isWaiting: placement.job.phase == .waiting,
+                    installProgressOverride: placement.job.phase == .installing
+                        ? Double(coordinator.installProgress) : 0,
+                    onCancel: { coordinator.cancelJob(placement.job.bundleID) }
+                )
+                .position(position(of: placement.slot, in: shown))
+                .transition(.opacity)
+            }
+
+            // Legacy single install (Files import, onboarding, plist) that has
+            // no queue job. A queue-driven install is drawn above instead.
+            if coordinator.isInstalling && !isUpdatingInstalledApp && activeQueueJob == nil {
                 HomeInstallingIcon(
                     metrics: metrics,
                     download: coordinator.downloadHelper
@@ -117,6 +133,32 @@ struct HomePageIcons: View {
             }
         }
         .frame(width: metrics.size.width * Double(pageCount), height: metrics.size.height, alignment: .topLeading)
+    }
+
+    /// A downloading/waiting/installing queue job that is not replacing an app
+    /// already on the Home Screen, paired with the grid slot its placeholder
+    /// occupies.
+    private func queuePlaceholders(in layout: HomeLayout) -> [HomeQueuePlacement] {
+        let jobs = coordinator.downloadJobs.filter { !$0.isUpdate && $0.isActive }
+        var working = layout
+        return jobs.map { job in
+            let slot = working.nextFreeSlot
+            // A blank 1x1 occupant advances the next slot on the copy only.
+            working.append(.app(""))
+            return HomeQueuePlacement(job: job, slot: slot)
+        }
+    }
+
+    private struct HomeQueuePlacement: Identifiable {
+        let job: NCDownloadJob
+        let slot: HomeSlot
+        var id: UUID { job.id }
+    }
+
+    /// The queue job currently in its serial install critical section, if any.
+    private var activeQueueJob: NCDownloadJob? {
+        guard let bundleID = coordinator.activeSourceBundleID else { return nil }
+        return coordinator.downloadJob(for: bundleID)
     }
 
     private func app(for item: HomeItem) -> LCAppModel? {

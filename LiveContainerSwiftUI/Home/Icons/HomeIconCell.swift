@@ -44,13 +44,21 @@ struct HomeIconCell: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
 
+    /// The parallel-download queue job updating this exact app, while it
+    /// downloads, waits or installs.
+    private var queueUpdateJob: NCDownloadJob? {
+        guard let bundleID = app?.bundleIdentifier else { return nil }
+        guard let job = installCoordinator.downloadJob(for: bundleID), job.isUpdate else { return nil }
+        return job
+    }
+
     /// True while this very app is the one being updated from Sources: the
     /// install pie draws over its existing icon instead of a new placeholder.
     private var isUpdatingHere: Bool {
-        guard let app,
-              installCoordinator.isInstalling,
+        if queueUpdateJob != nil { return true }
+        guard installCoordinator.isInstalling,
               let activeID = installCoordinator.activeSourceBundleID else { return false }
-        return app.bundleIdentifier == activeID
+        return app?.bundleIdentifier == activeID
     }
 
     var body: some View {
@@ -87,7 +95,17 @@ struct HomeIconCell: View {
             // icons, or an app icon's clear corners.
             .contentShape(.rect)
             .overlay(alignment: .top) {
-                if isUpdatingHere {
+                if let job = queueUpdateJob {
+                    HomeIconUpdateProgress(
+                        metrics: metrics,
+                        download: job.download,
+                        isWaiting: job.phase == .waiting,
+                        installProgressOverride: job.phase == .installing
+                            ? Double(installCoordinator.installProgress) : 0,
+                        onCancel: { installCoordinator.cancelJob(job.bundleID) }
+                    )
+                    .frame(width: metrics.iconSize, height: metrics.iconSize)
+                } else if isUpdatingHere {
                     HomeIconUpdateProgress(metrics: metrics,
                                            download: installCoordinator.downloadHelper)
                         .frame(width: metrics.iconSize, height: metrics.iconSize)
@@ -261,6 +279,10 @@ struct HomeIconCell: View {
     private func open() {
         // Tapping an icon that is updating toggles pause via its overlay;
         // a tap on its label must not launch the half-replaced app.
+        if let job = queueUpdateJob, job.phase == .downloading {
+            if job.download.isPaused { job.download.resumeDownload() } else { job.download.pauseDownload() }
+            return
+        }
         if isUpdatingHere {
             let download = installCoordinator.downloadHelper
             if download.isDownloading {
@@ -303,12 +325,22 @@ private struct HomeIconMenuDrag: ViewModifier {
 struct HomeIconUpdateProgress: View {
     let metrics: HomeMetrics
     @ObservedObject var download: DownloadHelper
+    /// Queued behind the serial install pump: show an indeterminate spinner.
+    var isWaiting: Bool = false
+    /// Install fraction while this job signs; nil uses the global progress.
+    var installProgressOverride: Double? = nil
+    /// Cancel this specific job; nil cancels the legacy active download.
+    var onCancel: (() -> Void)? = nil
 
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @State private var askCancel = false
 
     private var progress: Double {
-        download.isDownloading ? Double(download.downloadProgress) : Double(coordinator.installProgress)
+        if download.isDownloading {
+            return Double(download.downloadProgress)
+        }
+        if isWaiting { return 0 }
+        return installProgressOverride ?? Double(coordinator.installProgress)
     }
 
     var body: some View {
@@ -330,7 +362,7 @@ struct HomeIconUpdateProgress: View {
             if download.isPaused { download.resumeDownload() } else { download.pauseDownload() }
         }
         .onLongPressGesture(minimumDuration: 0.5) {
-            guard download.isDownloading else { return }
+            guard download.isDownloading || isWaiting else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             askCancel = true
         }
@@ -340,7 +372,7 @@ struct HomeIconUpdateProgress: View {
             titleVisibility: .visible
         ) {
             Button("nc.install.cancelDownload".loc, role: .destructive) {
-                coordinator.cancelActiveDownload()
+                if let onCancel { onCancel() } else { coordinator.cancelActiveDownload() }
             }
             Button("lc.common.cancel".loc, role: .cancel) {}
         }
