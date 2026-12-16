@@ -157,7 +157,7 @@ struct NCSourcesView: View {
 
     // MARK: - Sort
 
-    private var sortMode: NCSourceAppSort {
+    private var sortMode: LCSourceAppSort {
         LCSourceAppSort(rawValue: sortRaw) ?? .sourceOrder
     }
 
