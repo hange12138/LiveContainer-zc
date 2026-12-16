@@ -393,10 +393,12 @@ struct HomeLayout: Codable, Equatable, Sendable {
     }
 
     /// Removes the pages that have no icons left, keeping at least one page.
+    /// A page holding only download reservations stays until those icons land
+    /// or the downloads are cancelled, so their pies keep their slots.
     mutating func removeEmptyPages() {
-        // A page of nothing but empty places holds no icon, whatever gaps it
-        // was left with.
-        pages.removeAll { $0.allSatisfy(\.isBlank) }
+        pages.removeAll { page in
+            page.allSatisfy(\.isBlank) && !page.contains { $0.isInstallReservation }
+        }
         if pages.isEmpty {
             pages = [[]]
         }

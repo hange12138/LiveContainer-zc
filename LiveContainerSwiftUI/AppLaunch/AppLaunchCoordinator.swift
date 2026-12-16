@@ -55,6 +55,18 @@ final class AppLaunchCoordinator {
     /// Single drain task for downloaded jobs; nil when no pump is running.
     @ObservationIgnored var installPumpTask: Task<Void, Never>?
 
+    /// Jobs whose install just succeeded but whose icon has not yet settled
+    /// into its Home Screen reservation: `job id -> bundle id`. Unlike a
+    /// finished queue job this survives the job's removal, so the blank slot
+    /// holding the download's place is not deleted before the app list
+    /// publishes the new icon and the Home Screen replaces that blank.
+    var pendingLanding: [UUID: String] = [:]
+
+    /// Stops holding a finished install's reservation once its icon landed.
+    func acknowledgeLanding(_ jobID: UUID) {
+        pendingLanding[jobID] = nil
+    }
+
     /// The choices `installReplacePrompt` offers while it is open.
     private(set) var installOptions: [AppReplaceOption] = []
     /// Asks whether a new app replaces an installed app with its bundle ID.

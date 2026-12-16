@@ -212,6 +212,11 @@ final class HomeScreenModel {
                 _ = job.phase
                 _ = job.isUpdate
             }
+            // Finished installs hold their blank until the icon settles.
+            for (jobID, bundleID) in coordinator.pendingLanding {
+                _ = jobID
+                _ = bundleID
+            }
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -324,7 +329,7 @@ final class HomeScreenModel {
     }
 
     /// The id prefix of the blank that holds a queued download's place.
-    static let installReservationPrefix = "installing:"
+    static var installReservationPrefix: String { HomeItem.installReservationPrefix }
 
     /// The blank holding `jobID`'s place while it downloads.
     static func installReservation(for jobID: UUID) -> HomeItem {
@@ -351,7 +356,13 @@ final class HomeScreenModel {
     private func applyInstallReservations(in layout: inout HomeLayout) -> Bool {
         let before = layout
         let jobs = coordinator.queuedSlotJobs()
-        let wanted = Set(jobs.map { Self.installReservationPrefix + $0.id.uuidString })
+        // Blanks still wanted: active downloads plus installs that finished
+        // but whose icon has not replaced its blank yet. The latter survive
+        // their queue job being removed.
+        var wanted = Set(jobs.map { Self.installReservationPrefix + $0.id.uuidString })
+        for jobID in coordinator.pendingLanding.keys {
+            wanted.insert(Self.installReservationPrefix + jobID.uuidString)
+        }
 
         for page in layout.pages.indices {
             layout.pages[page].removeAll { item in
@@ -372,17 +383,34 @@ final class HomeScreenModel {
 
     /// Turns a reservation back into the icon it held a place for, once that
     /// app is on the screen: the icon moves from wherever the install put it
-    /// into its pie's place.
+    /// into its pie's place. Finished installs are read from `pendingLanding`
+    /// too, because their queue job may already have been removed.
     private func settleInstallReservations(in layout: inout HomeLayout) {
         var keyByBundle: [String: String] = [:]
         for app in DataManager.shared.model.apps {
             guard let key = app.homeKey, keyByBundle[app.bundleIdentifier] == nil else { continue }
             keyByBundle[app.bundleIdentifier] = key
         }
-        for job in coordinator.downloadJobs {
-            let blank = Self.installReservation(for: job.id)
-            guard let key = keyByBundle[job.bundleID], layout.slot(of: blank) != nil else { continue }
-            layout.replace(blank, with: .app(key))
+
+        // Job ids still in the queue, plus installs waiting for their icon.
+        var candidates: [(UUID, String)] = coordinator.downloadJobs.map { ($0.id, $0.bundleID) }
+        for (jobID, bundleID) in coordinator.pendingLanding {
+            if !candidates.contains(where: { $0.0 == jobID }) {
+                candidates.append((jobID, bundleID))
+            }
+        }
+
+        for (jobID, bundleID) in candidates {
+            guard let key = keyByBundle[bundleID] else { continue }
+            let blank = Self.installReservation(for: jobID)
+            // New installs replace the slot their pie held; updates have no
+            // blank and already sit at their own icon.
+            if layout.slot(of: blank) != nil {
+                layout.replace(blank, with: .app(key))
+            }
+            if coordinator.pendingLanding[jobID] != nil {
+                coordinator.acknowledgeLanding(jobID)
+            }
         }
         layout.removeEmptyPages()
     }

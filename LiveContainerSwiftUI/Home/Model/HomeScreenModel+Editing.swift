@@ -113,55 +113,87 @@ extension HomeScreenModel {
     /// it out only makes room, until the icon has moved off it.
     private func followOnHomeScreen(center: CGPoint, finger: CGPoint, metrics: HomeMetrics) {
         bounceDockIfRefusing(at: center, metrics: metrics)
+
+        let overDock = metrics.dockContains(center, dockContents(of: drag?.preview ?? layout))
+
+        if overDock {
+            followOverDock(center: center, metrics: metrics)
+        } else {
+            followOverPage(center: center, metrics: metrics)
+        }
+        updatePageTurn(at: finger, metrics: metrics)
+    }
+
+    /// Dock dragging, unchanged: a tight merge hit starts the hover, and an
+    /// outer hold only stops its already-delayed reflow. The dock was the
+    /// reference feel that formed folders easily.
+    private func followOverDock(center: CGPoint, metrics: HomeMetrics) {
         let candidate = mergeCandidate(at: center, metrics: metrics)
         if candidate != blockedMerge {
             blockedMerge = nil
         }
         if let candidate, candidate != blockedMerge {
-            // Hovering to join another icon into a folder: hold the page
-            // layout still. Remembering a grid place here would immediately
-            // reflow the icons (the page moves at once), sliding the target
-            // out from under the finger and cancelling the merge hover, which
-            // made icons give way too fast and folders hard to form.
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
             scheduleMerge(into: candidate)
-        } else {
-            // Near an icon but not close enough to join yet: hold the page
-            // still. Reflowing here slides that icon out from under the
-            // finger before the merge hover can start, which is exactly why
-            // folders were so hard to make on a page while the dock (whose
-            // icons only give way after a delay) was easy. A merge that is
-            // already lit stays lit while the finger stays near that same
-            // icon, so a small wobble doesn't restart the wait.
-            let hold = mergeCandidate(at: center, metrics: metrics,
-                                      zoneScale: HomeDesign.mergeHoldZone)
-            if let hold {
-                if drag?.mergeTarget != hold {
-                    cancelMerge()
-                }
-                reflowTask?.cancel()
-                reflowTask = nil
-                pendingTarget = nil
-            } else {
+            return
+        }
+
+        let hold = mergeCandidate(at: center, metrics: metrics,
+                                  zoneScale: HomeDesign.mergeHoldZone)
+        if let hold {
+            if drag?.mergeTarget != hold {
                 cancelMerge()
-                rememberPlace(of: center, metrics: metrics)
-                let target = dropSlot(at: center, metrics: metrics)
-                // On a page the icon takes the place under the finger at once,
-                // so the page never packs itself in order on the way to a place
-                // put down by hand. The dock and other pages still wait a
-                // moment.
-                if case .page = target {
-                    if target != drag?.target {
-                        move(to: target)
-                    }
-                } else {
-                    scheduleReflow(to: target)
+            }
+            reflowTask?.cancel()
+            reflowTask = nil
+            pendingTarget = nil
+        } else {
+            cancelMerge()
+            rememberPlace(of: center, metrics: metrics)
+            let target = dropSlot(at: center, metrics: metrics)
+            if case .page = target {
+                if target != drag?.target {
+                    move(to: target)
                 }
+            } else {
+                scheduleReflow(to: target)
             }
         }
-        updatePageTurn(at: finger, metrics: metrics)
+    }
+
+    /// Page dragging. Unlike the dock, a page used to reflow immediately, so
+    /// the target slid out from under the finger before the merge hover could
+    /// start and folders were hard to form. Near an icon in the wider arming
+    /// zone the page now holds still and starts that same hover timer; out in
+    /// the gaps it reorders at once as before. Dragging a large folder or a
+    /// widget yields no merge candidate (see `mergeCandidate`), so those keep
+    /// their normal reflow and resize behaviour.
+    private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
+        let armed = mergeCandidate(at: center, metrics: metrics,
+                                   zoneScale: HomeDesign.mergeArmZone)
+        if armed != blockedMerge {
+            blockedMerge = nil
+        }
+        if let armed, armed != blockedMerge {
+            reflowTask?.cancel()
+            reflowTask = nil
+            pendingTarget = nil
+            scheduleMerge(into: armed)
+            return
+        }
+
+        cancelMerge()
+        rememberPlace(of: center, metrics: metrics)
+        let target = dropSlot(at: center, metrics: metrics)
+        if case .page = target {
+            if target != drag?.target {
+                move(to: target)
+            }
+        } else {
+            scheduleReflow(to: target)
+        }
     }
 
     /// Keeps the place on the page the finger is over, which the icon goes

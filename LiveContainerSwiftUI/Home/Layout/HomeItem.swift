@@ -33,6 +33,9 @@ enum HomeItem: Hashable, Identifiable, Sendable {
     /// were put: a page keeps its gaps, as iOS's does.
     case blank(String)
 
+    /// Prefix of a blank that holds a downloading/just-installed app's slot.
+    static let installReservationPrefix = "installing:"
+
     /// The text the layout is saved as: `settings`, or `app:` and the app's key.
     var id: String {
         switch self {
@@ -67,6 +70,12 @@ enum HomeItem: Hashable, Identifiable, Sendable {
         } else {
             false
         }
+    }
+
+    /// Whether this blank holds a download's place until its icon lands.
+    var isInstallReservation: Bool {
+        guard case .blank(let id) = self else { return false }
+        return id.hasPrefix(Self.installReservationPrefix)
     }
 
     /// Whether this is a folder, which can't go into another folder.

@@ -278,17 +278,32 @@ extension AppLaunchCoordinator {
 
                 do {
                     let outcome = try await self.installIpaFile(ipa, policy: job.policy)
-                    if case .cancelled = outcome {
-                        // User declined a replace/update prompt; don't keep the IPA.
-                    } else if NCDownloadedPackages.savesPackages {
-                        let app = outcome.app
-                        NCDownloadedPackages.save(
-                            copyOf: ipa,
-                            sourceURL: job.remoteURL,
-                            appName: app?.displayName ?? job.name,
-                            bundleID: app?.bundleIdentifier ?? job.bundleID,
-                            version: app?.version ?? job.version
-                        )
+                    switch outcome {
+                    case .cancelled:
+                        // The person declined a replace/update prompt (or failed
+                        // Face ID): no icon is coming, so do not hold its slot.
+                        break
+                    case .added(let app), .replaced(let app):
+                        // Keep the reservation alive past this job's removal,
+                        // until the Home Screen replaces the blank with the
+                        // installed icon. A timeout frees it if the app list
+                        // never settles (e.g. an update drawn over an icon).
+                        let bundleID = app.bundleIdentifier ?? job.bundleID
+                        self.pendingLanding[job.id] = bundleID
+                        let landingID = job.id
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .seconds(20))
+                            self?.pendingLanding[landingID] = nil
+                        }
+                        if NCDownloadedPackages.savesPackages {
+                            NCDownloadedPackages.save(
+                                copyOf: ipa,
+                                sourceURL: job.remoteURL,
+                                appName: app.displayName ?? job.name,
+                                bundleID: bundleID,
+                                version: app.version ?? job.version
+                            )
+                        }
                     }
                     job.phase = .done
                     job.cleanupFiles()

@@ -502,6 +502,14 @@ enum HomeDesign {
     /// It stays inside half the gap between two icons so a finger in the gap
     /// still makes the page give way and an icon can be dropped between two.
     static let mergeHoldZone = 0.58
+    /// Page-only reach at which approaching an icon both holds reflow and
+    /// starts the merge hover. It is wider than the core merge zone so the
+    /// target stops sliding and the timer begins before the dragged icon is
+    /// fully on top of it — the dock already feels easy because its reflow is
+    /// delayed; this gives pages the same stable window. Still short of the
+    /// midpoint gap, so a fast move between icons leaves the zone and reorders
+    /// as before.
+    static let mergeArmZone = 0.66
     /// How long a dragged icon hovers over another before they'd make or fill
     /// a folder, and how much longer over a folder before the folder opens to
     /// take it at a place of its choosing.
