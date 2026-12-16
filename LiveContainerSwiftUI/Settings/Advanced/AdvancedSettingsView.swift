@@ -22,6 +22,16 @@ struct AdvancedSettingsView: View {
     @AppStorage("LCOpenWebPageWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentOpenWebPage = false
     @AppStorage("LCFrameShortcutIcons") private var frameShortcutIcons = false
 
+    /// The JIT row's value, read from this page's own @AppStorage so choosing
+    /// an enabler in the pushed page updates the subtitle immediately on
+    /// return. Legacy/unknown raw values fall back to the upstream default.
+    private var displayedJITName: String {
+        let resolved = JITEnablerType.selectable.contains(jitEnabler)
+            ? jitEnabler
+            : JITEnablerType.fallback
+        return resolved.displayName
+    }
+
     var body: some View {
         List {
             // A second zContainer uses the first one's tweaks.
@@ -76,17 +86,16 @@ struct AdvancedSettingsView: View {
                     JITSettingsView()
                         .settingsPageMargins()
                 } label: {
-                    LabeledContent("zc.settings.advanced.jit".loc, value: JITEnablerType.current.displayName)
+                    LabeledContent("zc.settings.advanced.jit".loc, value: displayedJITName)
                 }
 
                 if sharedModel.arm32EmuApps.isEmpty {
-                    // No translation-layer app installed: upstream LC titles
-                    // this row "Default 32-bit emulator". Show it as a plain
-                    // default value instead of drilling into an empty "None".
-                    LabeledContent("lc.settings.selected32BitEmulator".loc,
+                    // No translation-layer app installed: show a plain Default
+                    // value instead of drilling into an empty "None" list.
+                    LabeledContent("zc.settings.advanced.emulator".loc,
                                    value: "lc.common.default".loc)
                 } else {
-                    Picker("lc.settings.selected32BitEmulator".loc, selection: $selected32BitEmulator) {
+                    Picker("zc.settings.advanced.emulator".loc, selection: $selected32BitEmulator) {
                         Text("lc.common.default".loc)
                             .tag("")
                         ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
