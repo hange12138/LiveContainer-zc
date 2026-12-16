@@ -79,15 +79,23 @@ struct AdvancedSettingsView: View {
                     LabeledContent("zc.settings.advanced.jit".loc, value: JITEnablerType.current.displayName)
                 }
 
-                Picker("zc.settings.advanced.emulator".loc, selection: $selected32BitEmulator) {
-                    Text("lc.common.none".loc)
-                        .tag("")
-                    ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
-                        Text(app.displayName)
-                            .tag(app.appInfo.relativeBundlePath ?? "")
+                if sharedModel.arm32EmuApps.isEmpty {
+                    // No translation-layer app installed: upstream LC titles
+                    // this row "Default 32-bit emulator". Show it as a plain
+                    // default value instead of drilling into an empty "None".
+                    LabeledContent("lc.settings.selected32BitEmulator".loc,
+                                   value: "lc.common.default".loc)
+                } else {
+                    Picker("lc.settings.selected32BitEmulator".loc, selection: $selected32BitEmulator) {
+                        Text("lc.common.default".loc)
+                            .tag("")
+                        ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
+                            Text(app.displayName)
+                                .tag(app.appInfo.relativeBundlePath ?? "")
+                        }
                     }
+                    .pickerStyle(.navigationLink)
                 }
-                .pickerStyle(.navigationLink)
             } footer: {
                 Text("zc.settings.advanced.emulatorFooter".loc)
             }
@@ -138,25 +146,5 @@ struct AdvancedSettingsView: View {
         }
         .navigationTitle("zc.settings.advanced".loc)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { reconcileSelectedEmulator(sharedModel.arm32EmuApps) }
-        .onReceive(sharedModel.$arm32EmuApps) { reconcileSelectedEmulator($0) }
-    }
-
-    /// Picks a sensible default translation layer instead of showing "None"
-    /// when the user has never chosen one and an emulator is installed. A
-    /// manual "None" choice is stored as an empty string and is not overridden;
-    /// a selected emulator that was since deleted falls back to the first one.
-    private func reconcileSelectedEmulator(_ emulators: [LCAppModel]) {
-        let paths = emulators.compactMap { $0.appInfo.relativeBundlePath }
-        let defaults = LCUtils.appGroupUserDefault
-
-        if selected32BitEmulator.isEmpty {
-            guard defaults.object(forKey: "LCSelected32BitEmulator") == nil else { return }
-            if let first = paths.first {
-                selected32BitEmulator = first
-            }
-        } else if !paths.contains(selected32BitEmulator) {
-            selected32BitEmulator = paths.first ?? ""
-        }
     }
 }
