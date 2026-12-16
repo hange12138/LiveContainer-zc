@@ -198,6 +198,27 @@ final class HomeScreenModel {
         builtPages = (returnPage - 1)...(returnPage + 1)
         syncApps(apps)
         loadDockRecents()
+        observeDownloadJobs()
+    }
+
+    /// Tracks the download queue outside any one SwiftUI `onChange`, so a
+    /// reservation is written the moment a job is added or changes phase
+    /// even while the Sources page covers the Home Screen. `withObservation`
+    /// fires once per change, so re-register from its `onChange`.
+    private func observeDownloadJobs() {
+        withObservationTracking {
+            for job in coordinator.downloadJobs {
+                _ = job.id
+                _ = job.phase
+                _ = job.isUpdate
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.syncInstallReservations()
+                self.observeDownloadJobs()
+            }
+        }
     }
 
     /// Reports every change to the list of apps the Home Screen shows. The

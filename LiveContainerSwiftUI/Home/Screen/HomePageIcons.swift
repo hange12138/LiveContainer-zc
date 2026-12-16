@@ -117,7 +117,7 @@ struct HomePageIcons: View {
                         ? Double(coordinator.installProgress) : 0,
                     onCancel: { coordinator.cancelJob(placement.job.bundleID) }
                 )
-                .position(position(of: placement.slot, in: shown))
+                .position(placement.center)
                 .transition(.opacity)
             }
 
@@ -136,18 +136,40 @@ struct HomePageIcons: View {
     }
 
     /// A queued app that is not replacing an app already on the Home Screen,
-    /// with the reserved slot its pie is drawn at.
+    /// with the point its pie is drawn at. When the model has written the
+    /// reservation blank we use its real slot; before that write lands (or if
+    /// it was skipped mid-drag) we compute sequential free slots on a working
+    /// copy, so the pies are still shown and never stacked.
     private func queuePlaceholders(in layout: HomeLayout) -> [HomeQueuePlacement] {
-        coordinator.queuedSlotJobs().compactMap { job in
+        let jobs = coordinator.queuedSlotJobs()
+        var working = layout
+        return jobs.map { job in
             let blank = HomeScreenModel.installReservation(for: job.id)
-            guard let slot = layout.slot(of: blank) else { return nil }
-            return HomeQueuePlacement(job: job, slot: slot)
+            let center: CGPoint
+            if let slot = layout.slot(of: blank) {
+                center = self.center(of: slot, in: layout)
+            } else {
+                let slot = working.nextFreeSlot
+                working.append(.app(""))
+                center = self.center(of: slot, in: working)
+            }
+            return HomeQueuePlacement(job: job, center: center)
         }
+    }
+
+    /// The icon-center point for a slot, measured on a layout that contains
+    /// the item at that index so it maps to a real grid place.
+    private func center(of slot: HomeSlot, in layout: HomeLayout) -> CGPoint {
+        guard case .page(let page, let index) = slot else { return .zero }
+        let pageMetrics = layout.metrics(forPage: page, on: metrics)
+        let place = layout.place(ofPage: page, index: index, on: metrics)
+        let cell = pageMetrics.cellCenter(at: place)
+        return CGPoint(x: Double(page) * metrics.size.width + cell.x, y: cell.y)
     }
 
     private struct HomeQueuePlacement: Identifiable {
         let job: NCDownloadJob
-        let slot: HomeSlot
+        let center: CGPoint
         var id: UUID { job.id }
     }
 
