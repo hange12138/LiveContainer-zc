@@ -159,13 +159,19 @@ struct HomeFolderCell: View {
                     )
                     .accessibilityHidden(true)
             }
+            // Always jiggle with the page in edit mode, including while the
+            // corner is dragged or settling: stopping and restarting the
+            // deterministic jiggle here made it jump in phase at the hand-off
+            // to the small icon cell (the top-left badge twitched upward).
             .homeJiggle(
-                isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted
-                    && !model.isResizingFolder(item),
+                isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted,
                 seed: jiggleSeed
             )
             .opacity(isLifted ? 0 : 1)
             .animation(nil, value: isLifted)
+            .onDisappear {
+                if isHeld { model.iconReleased(item) }
+            }
             // A folder being opened zooms out of its tile and back into it, so
             // the tile hides and comes back at once, with no fade.
             .animation(nil, value: isOpenFolder)
@@ -266,16 +272,10 @@ struct HomeFolderCell: View {
                     // icons that place shows, rather than over them.
                     .zIndex(icon.isLeaving ? -1 : 0)
                     .offset(x: icon.rect.minX, y: icon.rect.minY)
-                    // Each icon springs to the place it takes at the size the
-                    // tile has, as a folder's icons do when it opens or
-                    // closes, rather than being dragged along by the finger.
-                    // During release the settle spring drives the whole tile
-                    // (including these rects); don't layer a second, bouncier
-                    // spring on each icon there, which made small icons and
-                    // the badge shimmer as a large folder shrank back.
-                    .animation(model.folderResize?.isSettling == true
-                               ? nil : HomeWidgetDesign.folderResizeTracking,
-                               value: icon.rect)
+                    // Rect changes ride the same transaction as the tile
+                    // frame (the finger-tracking spring while dragging and
+                    // the settle spring on release), so the icons always
+                    // travel with the tile and never lag in an old shape.
             }
         }
         .frame(width: shown.width, height: shown.height, alignment: .topLeading)
@@ -389,21 +389,17 @@ struct HomeFolderCell: View {
         item.id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
     }
 
-    /// Holding the folder in edit mode for a moment picks it up; moving the
-    /// finger then drags it, as an icon's cell does.
+    /// In edit mode a folder is picked up as soon as the finger moves past
+    /// the tap slop: no extra hold delay that could fail mid-drag and leave
+    /// the folder stuck. A still tap falls through to open the folder.
     private var editDrag: some Gesture {
-        LongPressGesture(minimumDuration: HomeDesign.pickUpDelay, maximumDistance: 10)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(HomeDesign.coordinateSpace)))
-            .updating($isHeld) { value, isHeld, _ in
-                if case .second(true, _) = value {
-                    isHeld = true
-                }
+        DragGesture(minimumDistance: HomeDesign.tapSlop,
+                    coordinateSpace: .named(HomeDesign.coordinateSpace))
+            .updating($isHeld) { _, isHeld, _ in
+                isHeld = true
             }
             .onChanged { value in
-                guard case .second(true, let drag?) = value else {
-                    return
-                }
-                model.dragChanged(item, finger: drag.location, start: drag.startLocation)
+                model.dragChanged(item, finger: value.location, start: value.startLocation)
             }
     }
 

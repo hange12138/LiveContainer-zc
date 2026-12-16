@@ -18,6 +18,13 @@ struct HomeSourcesIcon: View {
 
     /// Newer versions waiting in the sources, shown as the red count badge.
     @State private var updateMonitor = NCSourceUpdateMonitor.shared
+    @Environment(HomeScreenModel.self) private var model
+
+    /// Whether the Sources screen is open: its badge shrinks and fades along
+    /// with the icon's zoom instead of sitting outside the matched source.
+    private var isSourcesOpen: Bool {
+        model.presentedScreen == .sources
+    }
 
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
@@ -26,18 +33,24 @@ struct HomeSourcesIcon: View {
                 // snapshot takes the modifier's own shape.
                 .clipShape(.rect(cornerRadius: metrics.iconCornerRadius))
                 .modifier(HomeIconPointerLift(cornerRadius: metrics.iconCornerRadius))
-                // Badge is inside the zoom source so it scales and clips with
-                // the icon when Sources opens and returns (iOS 27 behaviour).
+                .modifier(zoomSource)
+                // Keep the badge OUTSIDE matchedTransitionSource: that source
+                // clips its content to the icon's bounds, which cut the badge
+                // at the top-right corner. It shrinks/fades with the zoom in
+                // its own overlay instead.
                 .overlay(alignment: .topTrailing) {
                     if updateMonitor.badgeCount > 0 {
                         HomeSourcesCountBadge(count: updateMonitor.badgeCount,
                                               iconSize: metrics.iconSize)
+                            .scaleEffect(isSourcesOpen ? 0.25 : 1, anchor: .topTrailing)
+                            .opacity(isSourcesOpen ? 0 : 1)
                             .transition(.scale(scale: 0.45).combined(with: .opacity))
                     }
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.7),
                            value: updateMonitor.badgeCount)
-                .modifier(zoomSource)
+                .animation(.spring(response: 0.32, dampingFraction: 0.82),
+                           value: isSourcesOpen)
                 .onAppear { NCSourceUpdateMonitor.shared.refresh() }
             if showsLabel {
                 HomeIconLabel(title: "nc.sources.title".loc)

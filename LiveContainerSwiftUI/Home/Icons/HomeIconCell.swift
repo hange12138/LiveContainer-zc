@@ -164,6 +164,9 @@ struct HomeIconCell: View {
         // it, so the icon hides and comes back at once, with no fade.
         .animation(nil, value: isLifted)
         .animation(nil, value: isOpenFolder)
+        .onDisappear {
+            if isHeld { model.iconReleased(item) }
+        }
         .accessibilityHidden(isLifted)
     }
 
@@ -255,24 +258,17 @@ struct HomeIconCell: View {
         open()
     }
 
-    /// Holding an icon in edit mode for a moment picks it up; moving the finger
-    /// then drags it.
+    /// In edit mode an icon is picked up as soon as the finger moves past the
+    /// tap slop, with no hold delay that could fail and leave a drag stuck.
     private var editDrag: some Gesture {
-        LongPressGesture(minimumDuration: HomeDesign.pickUpDelay, maximumDistance: 10)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(HomeDesign.coordinateSpace)))
-            .updating($isHeld) { value, isHeld, _ in
-                if case .second(true, _) = value {
-                    isHeld = true
-                }
+        DragGesture(minimumDistance: HomeDesign.tapSlop,
+                    coordinateSpace: .named(HomeDesign.coordinateSpace))
+            .updating($isHeld) { _, isHeld, _ in
+                isHeld = true
             }
-            .onChanged(dragChanged)
-    }
-
-    private func dragChanged(_ value: SequenceGesture<LongPressGesture, DragGesture>.Value) {
-        guard case .second(true, let drag?) = value else {
-            return
-        }
-        model.dragChanged(item, finger: drag.location, start: drag.startLocation)
+            .onChanged { value in
+                model.dragChanged(item, finger: value.location, start: value.startLocation)
+            }
     }
 
     private func menuDragItem() -> NSItemProvider {

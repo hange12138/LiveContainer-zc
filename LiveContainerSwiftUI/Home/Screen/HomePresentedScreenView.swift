@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// The screen open over the Home Screen: zContainer's Settings, or an app's
 /// settings. The Home button at the bottom goes back to the Home Screen from
@@ -22,8 +23,9 @@ struct HomePresentedScreenView: View {
     /// This screen's whole size, measured on iPad only and handed down as
     /// `presentedScreenSize`. It stays nil on iPhone.
     @State private var size: CGSize?
-    /// The width used to recognise a swipe that starts at the trailing edge.
-    @State private var screenWidth: CGFloat = 0
+    /// How far the screen follows a finger swiping in from the trailing edge,
+    /// mirroring the system's leading-edge back gesture.
+    @State private var rightEdgeDragOffset: CGFloat = 0
     var body: some View {
         Group {
             switch screen {
@@ -45,15 +47,6 @@ struct HomePresentedScreenView: View {
                     .onGeometryChange(for: CGSize.self, of: { $0.size }, action: sizeChanged)
             }
         }
-        .background {
-            Color.clear
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
-                    screenWidth = width
-                }
-        }
-        // Swipe in from the trailing edge closes Settings and Sources with
-        // the same animated dismissal as the leading-edge back gesture.
-        .simultaneousGesture(rightEdgeCloseGesture)
         // Opaque, in the appearance the chosen theme resolves to: a screen
         // sliding back over the Home Screen is translucent otherwise, and
         // the dark Home Screen underneath makes it look like it turned dark
@@ -66,6 +59,42 @@ struct HomePresentedScreenView: View {
         // A screen presented over the Home Screen doesn't keep the tint given
         // the window's root, so it's given again for buttons and links.
         .tint(AppAccent.color)
+        // Right-edge swipe: a UIKit screen-edge recogniser is installed on the
+        // window so it never competes with the system's leading-edge back /
+        // zoom-dismiss gesture. The whole screen (opaque background included)
+        // follows the finger, and releasing past the threshold dismisses with
+        // the same zoom transition.
+        .offset(x: rightEdgeDragOffset)
+        .background {
+            RightEdgePanInstaller(
+                enabled: supportsRightEdgeClose,
+                onChanged: { translation in
+                    let x = min(0, translation.x)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        rightEdgeDragOffset = x
+                    }
+                },
+                onEnded: { translation, velocity in
+                    let width = max(UIScreen.main.bounds.width, 320)
+                    let passed = -min(0, translation.x) > width * 0.28 || velocity < -650
+                    if passed {
+                        model.goHome()
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            rightEdgeDragOffset = 0
+                        }
+                    }
+                },
+                onCancelled: {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        rightEdgeDragOffset = 0
+                    }
+                }
+            )
+            .frame(width: 0, height: 0)
+        }
     }
 
     private func sizeChanged(_ newSize: CGSize) {
@@ -81,16 +110,124 @@ struct HomePresentedScreenView: View {
             return false
         }
     }
+}
 
-    private var rightEdgeCloseGesture: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .local)
-            .onEnded { value in
-                guard supportsRightEdgeClose, screenWidth > 0 else { return }
-                let startedAtEdge = value.startLocation.x >= screenWidth - 28
-                let movedLeft = value.translation.width <= -60
-                let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.4
-                guard startedAtEdge, movedLeft, horizontal else { return }
-                model.goHome()
+/// Installs a right-edge `UIScreenEdgePanGestureRecognizer` on the window so
+/// the trailing-edge swipe is recognised at the system edge without taking
+/// touches from SwiftUI content or interfering with the left-edge gesture.
+private struct RightEdgePanInstaller: UIViewRepresentable {
+    let enabled: Bool
+    let onChanged: (CGPoint) -> Void
+    let onEnded: (CGPoint, CGFloat) -> Void
+    let onCancelled: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = HostView()
+        view.coordinator = context.coordinator
+        context.coordinator.apply(enabled: enabled, onChanged: onChanged,
+                                  onEnded: onEnded, onCancelled: onCancelled)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.apply(enabled: enabled, onChanged: onChanged,
+                                  onEnded: onEnded, onCancelled: onCancelled)
+        (view as? HostView)?.attachIfNeeded()
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    final class HostView: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                coordinator?.remove()
+            } else {
+                attachIfNeeded()
             }
+        }
+        func attachIfNeeded() {
+            guard let window else { return }
+            coordinator?.install(on: window)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private var enabled = false
+        private var onChanged: (CGPoint) -> Void = { _ in }
+        private var onEnded: (CGPoint, CGFloat) -> Void = { _, _ in }
+        private var onCancelled: () -> Void = {}
+        private weak var installedWindow: UIWindow?
+        private var recognizer: UIScreenEdgePanGestureRecognizer?
+
+        func apply(enabled: Bool, onChanged: @escaping (CGPoint) -> Void,
+                   onEnded: @escaping (CGPoint, CGFloat) -> Void,
+                   onCancelled: @escaping () -> Void) {
+            self.enabled = enabled
+            self.onChanged = onChanged
+            self.onEnded = onEnded
+            self.onCancelled = onCancelled
+        }
+
+        func install(on window: UIWindow) {
+            if installedWindow === window, recognizer != nil { return }
+            remove()
+            let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            gesture.edges = .right
+            gesture.delegate = self
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.maximumNumberOfTouches = 1
+            window.addGestureRecognizer(gesture)
+            installedWindow = window
+            recognizer = gesture
+        }
+
+        func remove() {
+            if let recognizer {
+                installedWindow?.removeGestureRecognizer(recognizer)
+            }
+            recognizer = nil
+            installedWindow = nil
+        }
+
+        @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
+            guard enabled else { return }
+            switch gesture.state {
+            case .began:
+                onChanged(.zero)
+            case .changed:
+                let translation = gesture.translation(in: gesture.view)
+                guard translation.x < 0, abs(translation.x) >= abs(translation.y) else { return }
+                onChanged(translation)
+            case .ended:
+                onEnded(gesture.translation(in: gesture.view),
+                        gesture.velocity(in: gesture.view).x)
+            case .cancelled, .failed:
+                onCancelled()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard enabled else { return false }
+            if let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view {
+                let velocity = pan.velocity(in: view)
+                if abs(velocity.x) < 1 && abs(velocity.y) < 1 { return true }
+                return abs(velocity.x) > abs(velocity.y) && velocity.x < 0
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }
