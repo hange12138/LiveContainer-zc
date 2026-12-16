@@ -2,8 +2,10 @@
 //  NCSourcesView.swift
 //  LiveContainerSwiftUI
 //
-//  The Sources storefront: an Updates segment, source chips, and rich app
-//  cards. Installing always collapses to the Home Screen and hands the package
+//  The Sources storefront as the old LC #46 page has it: three segments —
+//  software, updates and downloads — with the picker as each one's first row
+//  so the large title folds into the system bar on scroll. Software keeps the
+//  source chips, the rich app cards and a sort menu in the toolbar. Installing always collapses to the Home Screen and hands the package
 //  to AppLaunchCoordinator, so the Home install pie carries download/sign/install
 //  instead of an in-page download card. Data and source management live in
 //  NCSourceStore; this view is presentation only.
@@ -17,8 +19,9 @@ struct NCSourcesView: View {
     @State private var store = NCSourceStore.shared
     @State private var updates = NCSourceUpdateMonitor.shared
 
-    private enum Segment: Hashable { case apps, updates }
-    @State private var segment: Segment = .apps
+    /// 0 software, 1 updates, 2 downloads — the three segments of the old
+    /// LC #46 sources page, each one carrying the picker as its first row.
+    @State private var segment = 0
 
     /// nil = every source; otherwise the selected entry's address.
     @State private var selectedSource: String?
@@ -26,9 +29,13 @@ struct NCSourcesView: View {
 
     @State private var isRefreshing = false
     @State private var showManage = false
-    @State private var showDownloads = false
-    // The Downloads page exists while Settings > Source Management has it on.
+    // The Downloads segment exists while Settings > Source Management has it on.
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
+    /// Saved packages, for the downloads segment's count in the picker.
+    @State private var downloadCount = 0
+
+    /// The software segment's ordering, as the old page's sort menu had it.
+    @AppStorage("LCSourceAppSortAll") private var sortRaw = LCSourceAppSort.sourceOrder.rawValue
 
     /// Bundle ids currently downloading/installing, so the card button spins.
     /// bundle id -> installed version, recomputed on appear / after install.
@@ -38,76 +45,68 @@ struct NCSourcesView: View {
 
     var body: some View {
         NavigationStack {
-            // The segment is a floating glass capsule over the scrolling
-            // content, not a pinned header: cards and the source chips run
-            // under the native navigation bar, so iOS 26/27 supplies its
-            // system glass bar while the capsule stays detached on the right.
+            // As in the old LC #46 page: each segment's scroll view is the
+            // navigation view's direct content, with the picker as its first
+            // row. Scrolling up slides the picker under the bar and folds the
+            // large title into the middle of it, so the bar keeps iOS 26/27
+            // system glass instead of sitting below a custom header.
             Group {
-                if segment == .updates {
-                    if updates.updates.isEmpty {
-                        updatesEmpty
-                    } else {
-                        updatesList
-                    }
+                if segment == 2 && downloadsPageEnabled {
+                    downloadsSegment
+                } else if segment == 1 {
+                    updatesSegment
                 } else {
-                    appsStorefront
+                    appsSegment
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Pinned below the navigation bar but with a clear full-width
-            // container: only the trailing capsule is visible and content
-            // scrolls beneath it, so it reads as a detached floating control.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                    Spacer(minLength: 0)
-                    floatingSegment
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            // Native chrome, matching Settings: large title, the search field
-            // in the bottom bar on iOS 26, and liquid-glass toolbar buttons.
             .navigationTitle("nc.sources.title".loc)
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, prompt: Text("nc.sources.search".loc))
-            .settingsBottomSearch()
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        refresh()
-                    } label: {
-                        if isRefreshing { ProgressView().controlSize(.small) }
-                        else { Image(systemName: "arrow.clockwise") }
-                    }
-                    .disabled(store.entries.isEmpty || isRefreshing)
-                    .accessibilityLabel("lc.sources.refreshAll".loc)
-
-                    if downloadsPageEnabled {
+                ToolbarItem(placement: .topBarLeading) {
+                    if isRefreshing {
+                        ProgressView()
+                    } else {
                         Button {
-                            showDownloads = true
+                            refresh()
                         } label: {
-                            Image(systemName: "arrow.down.circle")
+                            Label("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise")
                         }
-                        .accessibilityLabel("nc.downloads.title".loc)
+                        .disabled(store.entries.isEmpty)
                     }
-
+                }
+                // The sort menu keeps the trailing slot beside the add button,
+                // and only the software segment has anything to sort.
+                ToolbarItem(placement: .topBarTrailing) {
+                    if segment == 0 && !enabledEntries.isEmpty {
+                        sortMenuButton
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showManage = true
                     } label: {
-                        Image(systemName: "slider.horizontal.3")
+                        Label("lc.sources.addSource".loc, systemImage: "plus")
                     }
-                    .accessibilityLabel("nc.sources.manage".loc)
                 }
             }
             .onAppear {
                 refreshInstalled()
+                reloadDownloadCount()
                 NCSourceUpdateMonitor.shared.refresh()
                 NCSourceUpdateMonitor.shared.markAllSeen()
             }
             .onChange(of: updates.updates) { _, _ in
                 // Updates that arrive while the page is open have been seen.
                 NCSourceUpdateMonitor.shared.markAllSeen()
+            }
+            .onChange(of: downloadsPageEnabled) { _, on in
+                // The downloads segment can vanish under the selection; fall
+                // back to the software segment, whose empty state offers the
+                // way into Manage Sources.
+                if !on, segment == 2 { segment = 0 }
+            }
+            .onChange(of: segment) { _, _ in
+                if segment == 2 { reloadDownloadCount() }
             }
             .navigationDestination(isPresented: Binding(
                 get: { detailApp != nil },
@@ -133,38 +132,49 @@ struct NCSourcesView: View {
             .sheet(isPresented: $showManage) {
                 NCSourceManageView()
             }
-            .sheet(isPresented: $showDownloads) {
-                NCDownloadsView()
-            }
         }
     }
 
     // MARK: - Segments / chips
 
-    private var segmentPicker: some View {
-        Picker("nc.sources.title".loc, selection: $segment) {
-            Text("nc.sources.segment.apps".loc).tag(Segment.apps)
-            Text(updates.updates.isEmpty
-                 ? "nc.sources.segment.updates".loc
-                 : "nc.sources.segment.updates".loc + " \(updates.updates.count)").tag(Segment.updates)
-        }
-        .pickerStyle(.segmented)
+    private var enabledEntries: [NCSourceStore.Entry] {
+        store.entries.filter(\.isEnabled)
     }
 
-    /// The detached floating capsule. On iOS 26/27 the segmented control is
-    /// already Liquid Glass; older systems get a material capsule backing and
-    /// a soft shadow so it still reads as a floating control.
-    @ViewBuilder
-    private var floatingSegment: some View {
-        if #available(iOS 26.0, *) {
-            segmentPicker
-                .controlSize(.regular)
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
-        } else {
-            segmentPicker
-                .padding(4)
-                .background(.ultraThinMaterial, in: Capsule(style: .continuous))
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+    /// The picker every segment carries as its first row.
+    private var segmentPicker: some View {
+        Picker("lc.sources.segment".loc, selection: $segment) {
+            Text("lc.sources.segment.software".loc).tag(0)
+            Text("lc.sources.segment.updatesWithCount".localizeWithFormat(updates.updates.count)).tag(1)
+            if downloadsPageEnabled {
+                Text("lc.sources.segment.downloadsWithCount".localizeWithFormat(downloadCount)).tag(2)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Sort
+
+    private var sortMode: NCSourceAppSort {
+        LCSourceAppSort(rawValue: sortRaw) ?? .sourceOrder
+    }
+
+    /// The App page's sort menu: a Menu holding a Picker of icon-labelled
+    /// rows, so the selection takes the system checkmark.
+    private var sortMenuButton: some View {
+        Menu {
+            Picker("nc.sources.sort".loc, selection: Binding(
+                get: { sortMode },
+                set: { sortRaw = $0.rawValue }
+            )) {
+                ForEach(LCSourceAppSort.allCases, id: \.self) { mode in
+                    Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                }
+            }
+        } label: {
+            Label("nc.sources.sort".loc, systemImage: "line.3.horizontal.decrease.circle")
         }
     }
 
@@ -222,11 +232,14 @@ struct NCSourcesView: View {
 
     // MARK: - Apps
 
-    private var appsStorefront: some View {
+    private var appsSegment: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            LazyVStack(spacing: 14) {
+                segmentPicker
                 if store.entries.isEmpty {
                     emptyState
+                } else if enabledEntries.isEmpty {
+                    disabledState
                 } else {
                     chipsBar
                     if visibleGroups.allSatisfy({ $0.apps.isEmpty }) {
@@ -241,6 +254,25 @@ struct NCSourcesView: View {
             }
             .padding(.bottom, 24)
         }
+        // The drawer search bar on the scroll view itself, as the old page
+        // has it: only this segment searches, and the bar hides on scroll
+        // so the large title folds into the bar.
+        .searchable(text: $query, prompt: Text("nc.sources.search".loc))
+    }
+
+    /// Every source present but switched off in Manage Sources.
+    private var disabledState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "switch.2")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+            Text("lc.sources.allDisabled".loc)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+        .padding(.horizontal, 30)
     }
 
     private var emptyState: some View {
@@ -285,12 +317,18 @@ struct NCSourcesView: View {
             .filter(\.isEnabled)
             .filter { selectedSource == nil || $0.address == selectedSource }
             .map { entry in
-                let apps = (entry.source?.apps ?? []).filter { app in
+                var apps = (entry.source?.apps ?? []).filter { app in
                     guard !q.isEmpty else { return true }
                     return app.name.lowercased().contains(q)
                         || (app.developerName?.lowercased().contains(q) ?? false)
                         || (app.subtitle?.lowercased().contains(q) ?? false)
                         || app.bundleIdentifier.lowercased().contains(q)
+                }
+                if sortMode == .recentlyUpdated {
+                    apps.sort {
+                        ($0.latestVersion?.releaseDate ?? .distantPast)
+                            > ($1.latestVersion?.releaseDate ?? .distantPast)
+                    }
                 }
                 return AppGroup(entry: entry, apps: apps)
             }
@@ -378,16 +416,31 @@ struct NCSourcesView: View {
         .frame(width: 80, alignment: .trailing)
     }
 
+    // MARK: - Downloads
+
+    /// The saved packages as the third segment, the same place the old page
+    /// keeps them: its own list carrying the picker as the first row.
+    private var downloadsSegment: some View {
+        NCDownloadsSegment(picker: AnyView(segmentPicker)) { count in
+            downloadCount = count
+        }
+    }
+
     // MARK: - Updates
 
-    private var updatesList: some View {
+    private var updatesSegment: some View {
         ScrollView {
             LazyVStack(spacing: 12) {
-                ForEach(updates.updates) { item in
-                    updateCard(item)
+                segmentPicker
+                if updates.updates.isEmpty {
+                    updatesEmpty
+                } else {
+                    ForEach(updates.updates) { item in
+                        updateCard(item)
+                    }
                 }
             }
-            .padding(.vertical, 14)
+            .padding(.bottom, 24)
         }
     }
 
@@ -440,7 +493,8 @@ struct NCSourcesView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
         .padding(.horizontal, 30)
     }
 
@@ -456,6 +510,10 @@ struct NCSourcesView: View {
             versions[app.bundleIdentifier] = app.version
         }
         installedVersions = versions
+    }
+
+    private func reloadDownloadCount() {
+        downloadCount = NCDownloadedPackages.load().count
     }
 
     /// Whether the row for `bundleID` is the one currently installing. The

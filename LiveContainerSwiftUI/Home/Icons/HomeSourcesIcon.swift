@@ -69,8 +69,8 @@ struct HomeSourcesCountBadge: View {
 
 /// The Sources mark, drawn rather than taken from an image asset so every
 /// place it shows — Home Screen, dock, folder mini and the zoom — draws the
-/// same thing. It mirrors the iOS 26/27 App Store tile: a bright blue
-/// gradient with the rounded "A" catalogue mark in translucent white.
+/// same thing. It is the iOS 26/27 App Store tile as the phone shows it: a
+/// saturated azure square with the white "A" catalogue mark.
 struct HomeSourcesArtwork: View {
     /// The icon's width and height.
     let size: Double
@@ -79,13 +79,15 @@ struct HomeSourcesArtwork: View {
 
     @Environment(\.prefersDarkAppIcons) private var isDark
 
+    /// Azure, barely graded: the current tile is almost a flat blue, so a
+    /// heavy gradient would read as a different icon.
     private var tileGradient: LinearGradient {
         LinearGradient(
             colors: isDark
-                ? [Color(red: 0.10, green: 0.60, blue: 0.96),
-                   Color(red: 0.02, green: 0.24, blue: 0.74)]
-                : [Color(red: 0.16, green: 0.74, blue: 1.00),
-                   Color(red: 0.02, green: 0.34, blue: 0.94)],
+                ? [Color(red: 0.11, green: 0.53, blue: 0.98),
+                   Color(red: 0.05, green: 0.40, blue: 0.93)]
+                : [Color(red: 0.13, green: 0.55, blue: 0.99),
+                   Color(red: 0.03, green: 0.44, blue: 0.95)],
             startPoint: .top,
             endPoint: .bottom
         )
@@ -95,33 +97,27 @@ struct HomeSourcesArtwork: View {
         ZStack {
             tileGradient
 
-            // Liquid-glass top light: a soft specular bloom rather than a
-            // hard gloss stripe, matching the iOS 27 translucent tiles.
+            // The tile's own faint glass light in the upper left, kept low so
+            // the mark stays the only bright shape.
             RadialGradient(
-                colors: [Color.white.opacity(0.22), .clear],
+                colors: [Color.white.opacity(0.14), .clear],
                 center: .topLeading,
                 startRadius: 0,
-                endRadius: size * 0.95
+                endRadius: size * 0.9
             )
 
             NCAppStoreGlyph()
                 .frame(width: size, height: size)
-                .shadow(color: Color.black.opacity(0.16),
-                        radius: size * 0.018,
-                        x: 0, y: size * 0.012)
         }
         .frame(width: size, height: size)
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
-        )
         .clipShape(.rect(cornerRadius: cornerRadius))
         .accessibilityHidden(true)
     }
 }
 
-/// The App Store "A" built from rounded strokes, in normalized tile
-/// coordinates so it stays crisp at every icon size.
+/// The App Store "A" in normalized tile coordinates, so it stays crisp at
+/// every icon size: two thick round-capped legs crossing just under the top
+/// edge into the mark's split apex, and the crossbar through them.
 private struct NCAppStoreGlyph: View {
     var body: some View {
         Canvas { context, size in
@@ -137,21 +133,23 @@ private struct NCAppStoreGlyph: View {
                 path.addLine(to: b)
             }
 
-            // Two diagonals meeting in the split rounded apex, the crossbar,
-            // and the short detached lower-left leg of the mark.
-            line(p(0.485, 0.255), p(0.372, 0.585))
-            line(p(0.535, 0.255), p(0.628, 0.705))
-            line(p(0.285, 0.585), p(0.648, 0.585))
-            line(p(0.385, 0.638), p(0.350, 0.698))
+            // Legs: each runs past the other's cap, which makes the rounded
+            // split at the apex that the mark is known for.
+            line(p(0.325, 0.700), p(0.540, 0.135))
+            line(p(0.460, 0.135), p(0.675, 0.700))
+            // Crossbar, wider than the legs' span, as on the tile.
+            line(p(0.160, 0.530), p(0.840, 0.530))
 
             let style = StrokeStyle(
-                lineWidth: min(sx, sy) * 0.082,
+                lineWidth: min(sx, sy) * 0.095,
                 lineCap: .round,
                 lineJoin: .round
             )
+            // Translucent white-blue: the tile's blue shows through the mark.
             let shading = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [Color.white, Color(white: 0.88)]),
-                startPoint: p(0.5, 0.22),
+                Gradient(colors: [Color(red: 0.96, green: 0.98, blue: 1.0).opacity(0.95),
+                                  Color(red: 0.84, green: 0.91, blue: 1.0).opacity(0.92)]),
+                startPoint: p(0.5, 0.12),
                 endPoint: p(0.5, 0.72)
             )
             context.stroke(path, with: shading, style: style)

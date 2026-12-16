@@ -2,58 +2,59 @@
 //  NCDownloadsView.swift
 //  LiveContainerSwiftUI
 //
-//  The Downloads page behind the Sources page's toolbar: every IPA zContainer
-//  kept after installing it, newest first, each one installable again and
-//  deletable. It only exists while Settings > Source Management has the
-//  downloads page on.
+//  The Downloads segment: every IPA zContainer kept after installing it,
+//  newest first, each one installable again and deletable. It is the third
+//  segment of the Sources page, carrying that page's picker as its first row
+//  (as the old LC #46 page has it), and it only exists while Settings >
+//  Source Management has the downloads page on.
 //
 
 import SwiftUI
 
-struct NCDownloadsView: View {
+struct NCDownloadsSegment: View {
     @Environment(AppLaunchCoordinator.self) private var coordinator
-    @Environment(\.dismiss) private var dismiss
+
+    /// The Sources page's segment picker, drawn as this list's first row.
+    let picker: AnyView
+    /// Told the new package count after every load and deletion, for the
+    /// picker's own count.
+    var onCountChange: (Int) -> Void = { _ in }
 
     @State private var packages: [NCDownloadedPackage] = []
     @State private var installingID: String?
     @State private var sourceStore = NCSourceStore.shared
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if packages.isEmpty {
-                    ContentUnavailableView {
-                        Label("nc.downloads.empty".loc, systemImage: "tray")
-                    } description: {
-                        Text("nc.downloads.emptyDesc".loc)
-                    }
-                } else {
-                    List {
-                        ForEach(packages) { package in
-                            row(package)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    // Text-only action: an icon+Label is laid
-                                    // out vertically by iOS 27 and can sit
-                                    // outside the red button.
-                                    Button(role: .destructive) {
-                                        delete(package)
-                                    } label: {
-                                        Text("lc.common.delete".loc)
-                                    }
-                                }
-                        }
-                    }
+        List {
+            picker
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
+            if packages.isEmpty {
+                ContentUnavailableView {
+                    Label("nc.downloads.empty".loc, systemImage: "tray")
+                } description: {
+                    Text("nc.downloads.emptyDesc".loc)
                 }
-            }
-            .navigationTitle("nc.downloads.title".loc)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("lc.common.done".loc) { dismiss() }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(packages) { package in
+                    row(package)
                 }
+                // The system red Delete action: icon over its title, with the
+                // row then collapsing in the native list animation, exactly as
+                // the Tweaks module list deletes.
+                .onDelete(perform: deletePackages)
             }
-            .task { reload() }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .task { reload() }
     }
 
     private func row(_ package: NCDownloadedPackage) -> some View {
@@ -92,15 +93,18 @@ struct NCDownloadsView: View {
             }
         }
         .padding(.vertical, 2)
+        .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
         .contentShape(Rectangle())
     }
 
-    /// Delete one saved package with the native swipe row-removal animation.
-    private func delete(_ package: NCDownloadedPackage) {
-        NCDownloadedPackages.delete(package)
-        withAnimation(.default) {
-            packages.removeAll { $0.id == package.id }
+    private func deletePackages(at offsets: IndexSet) {
+        for index in offsets {
+            NCDownloadedPackages.delete(packages[index])
         }
+        withAnimation(.default) {
+            packages.remove(atOffsets: offsets)
+        }
+        onCountChange(packages.count)
     }
 
     private func install(_ package: NCDownloadedPackage) {
@@ -115,6 +119,7 @@ struct NCDownloadsView: View {
 
     private func reload() {
         packages = NCDownloadedPackages.load()
+        onCountChange(packages.count)
     }
 
     /// The source catalogue icon for a saved package, matched by bundle id;
