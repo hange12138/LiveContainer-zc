@@ -163,41 +163,47 @@ extension HomeScreenModel {
         }
     }
 
-    /// Page dragging. Unlike the dock, a page used to reflow immediately, so
-    /// the target slid out from under the finger before the merge hover could
-    /// start and folders were hard to form. Near an icon in the wider arming
-    /// zone the page now holds still and starts that same hover timer; out in
-    /// the gaps it reorders at once as before. Dragging a large folder or a
-    /// widget yields no merge candidate (see `mergeCandidate`), so those keep
-    /// their normal reflow and resize behaviour.
+    /// Page dragging, the same three bands the dock uses: on an icon the
+    /// merge starts at once, a little outside it the page still holds so the
+    /// icon stays under the finger, and further out the page reorders and the
+    /// icons make way. That is the dock's feel, which the user asked to match
+    /// exactly — a small reach, not a wide one, so the gap between two icons
+    /// stays an insertion place and never forms a folder by accident.
+    /// Dragging a large folder or a widget yields no merge candidate (see
+    /// `mergeCandidate`), so those keep their normal reflow and resize.
     private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
-        // Arming reach stays short of the gap midpoint: between two icons the
-        // finger is in an insertion slot, so the page reorders at once; only
-        // close over an icon does reflow hold and the merge hover start. A
-        // wider zone (and a hold-over hysteresis) froze insertion and made
-        // folders form when the user only wanted to drop between icons.
-        let armed = mergeCandidate(at: center, metrics: metrics,
-                                   zoneScale: HomeDesign.mergeArmZone)
-        if armed != blockedMerge {
+        let candidate = mergeCandidate(at: center, metrics: metrics)
+        if candidate != blockedMerge {
             blockedMerge = nil
         }
-        if let armed, armed != blockedMerge {
+        if let candidate, candidate != blockedMerge {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
-            scheduleMerge(into: armed)
+            scheduleMerge(into: candidate)
             return
         }
 
-        cancelMerge()
-        rememberPlace(of: center, metrics: metrics)
-        let target = dropSlot(at: center, metrics: metrics)
-        if case .page = target {
-            if target != drag?.target {
-                move(to: target)
+        let hold = mergeCandidate(at: center, metrics: metrics,
+                                  zoneScale: HomeDesign.mergeHoldZone)
+        if let hold {
+            if drag?.mergeTarget != hold {
+                cancelMerge()
             }
+            reflowTask?.cancel()
+            reflowTask = nil
+            pendingTarget = nil
         } else {
-            scheduleReflow(to: target)
+            cancelMerge()
+            rememberPlace(of: center, metrics: metrics)
+            let target = dropSlot(at: center, metrics: metrics)
+            if case .page = target {
+                if target != drag?.target {
+                    move(to: target)
+                }
+            } else {
+                scheduleReflow(to: target)
+            }
         }
     }
 

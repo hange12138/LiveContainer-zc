@@ -144,11 +144,55 @@ struct HomeLayout: Codable, Equatable, Sendable {
     /// full page falls back to the last page's next slot / a new page.
     mutating func append(_ item: HomeItem, preferringPage preferred: Int?) {
         if let page = preferred, page >= 0, page < pages.count,
-           fits(pages[page] + [item]) {
-            insert(item, at: .page(page, index: pages[page].count))
+           fits(pages[page] + [item]), let slot = firstFreeSlot(on: page) {
+            insert(item, at: slot)
         } else {
             append(item)
         }
+    }
+
+    /// The place a new icon takes on a page: the first free place on the
+    /// grid, reading left to right and top to bottom. A widget leaves holes
+    /// beside it and icons fill in around it, so the end of the page is not
+    /// where a new download belongs — the free place nearest the top is.
+    /// A position that moves no other icon wins; failing that, the earliest
+    /// free place does, and the icons after it shift along by one.
+    func firstFreeSlot(on page: Int) -> HomeSlot? {
+        guard page >= 0, page < pages.count else {
+            return nil
+        }
+        let items = pages[page]
+        let shape = Self.gridShapes(withWidgets: items.contains(where: \.isWidget)).first ?? (4, 6)
+        let base = HomePageGrid(items: items, widgets: widgets, folders: folders,
+                                columns: shape.columns, rows: shape.rows)
+        guard base.fitsAll else {
+            return nil
+        }
+        var inPlace: (place: Int, index: Int)?
+        var shifting: (place: Int, index: Int)?
+        for index in 0...items.count {
+            var probe = items
+            probe.insert(.blank(UUID().uuidString), at: index)
+            let grid = HomePageGrid(items: probe, widgets: widgets, folders: folders,
+                                    columns: shape.columns, rows: shape.rows)
+            guard grid.fitsAll, let place = grid.origins[index] else {
+                continue
+            }
+            let keepsOthers = items.indices.allSatisfy { i in
+                grid.origins[i < index ? i : i + 1] == base.origins[i]
+            }
+            if keepsOthers {
+                if inPlace == nil || place < inPlace!.place {
+                    inPlace = (place, index)
+                }
+            } else if shifting == nil || place < shifting!.place {
+                shifting = (place, index)
+            }
+        }
+        guard let best = inPlace ?? shifting else {
+            return nil
+        }
+        return .page(page, index: best.index)
     }
 
     /// Takes an item out, wherever it is, a folder included. The page or

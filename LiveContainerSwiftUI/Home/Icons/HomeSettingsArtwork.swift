@@ -53,11 +53,15 @@ struct HomeSettingsArtwork: View {
     @MainActor private static var imageCache: [String: UIImage] = [:]
 
     var body: some View {
-        // Drawn in-app rather than pulled from IconServices: the runtime
-        // system-artwork cache could hand back the previous light/dark variant
-        // after the system appearance changed (and cache it per OS build).
-        // This vector artwork follows `isDark` immediately and needs no cache.
-        drawnArtwork
+        // The system artwork is bundled as two images rather than generated or
+        // drawn: IconServices could hand back the previous light/dark variant
+        // after an automatic appearance switch (and cached it per OS build),
+        // and the drawn vector stood in with a visibly different tile. A
+        // bundled image can't go stale, and the pair follows `isDark` at once.
+        Image(isDark ? "HomeSettingsDark" : "HomeSettingsLight")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
             .frame(width: size, height: size)
             .clipShape(.rect(cornerRadius: cornerRadius))
             .accessibilityHidden(true)

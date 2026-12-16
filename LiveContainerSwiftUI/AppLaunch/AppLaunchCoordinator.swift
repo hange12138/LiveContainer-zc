@@ -64,6 +64,9 @@ final class AppLaunchCoordinator {
         /// so a source/manifest bundle id that differs from the built app's
         /// still lands in the right slot.
         let homeKey: String?
+        /// Queue position, so several finished installs settle in the order
+        /// they downloaded instead of in dictionary order.
+        let order: Int
     }
 
     /// Jobs whose install just succeeded but whose icon has not yet settled

@@ -94,40 +94,16 @@ struct HomeSourcesArtwork: View {
     }
 
     var body: some View {
-        // Drawn in-app so the light/dark tile follows the current appearance
-        // instantly; the IconServices disk cache could serve the opposite
-        // variant after a system appearance switch.
-        ZStack {
-            // Liquid-glass tile: the wallpaper blurs through a material base,
-            // under a translucent azure wash and a soft top light.
-            Rectangle().fill(.ultraThinMaterial)
-
-            tileGradient
-                .opacity(isDark ? 0.82 : 0.74)
-
-            LinearGradient(
-                colors: [Color.white.opacity(0.30), Color.white.opacity(0.04), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            RadialGradient(
-                colors: [Color.white.opacity(0.22), .clear],
-                center: .topLeading,
-                startRadius: 0,
-                endRadius: size * 0.95
-            )
-
-            NCAppStoreGlyph()
-                .frame(width: size, height: size)
-        }
-        .frame(width: size, height: size)
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(Color.white.opacity(0.28), lineWidth: 0.7)
-        )
-        .clipShape(.rect(cornerRadius: cornerRadius))
-        .accessibilityHidden(true)
+        // Bundled light/dark images, as with Settings: a pulled system
+        // artwork could come back in the wrong variant after an automatic
+        // appearance switch, and this can't.
+        Image(isDark ? "HomeSourcesDark" : "HomeSourcesLight")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .accessibilityHidden(true)
     }
 }
 

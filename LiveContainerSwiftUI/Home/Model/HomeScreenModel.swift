@@ -217,6 +217,7 @@ final class HomeScreenModel {
                 _ = jobID
                 _ = landing.bundleID
                 _ = landing.homeKey
+                _ = landing.order
             }
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -386,24 +387,37 @@ final class HomeScreenModel {
     /// app is on the screen: the icon moves from wherever the install put it
     /// into its pie's place. Finished installs are read from `pendingLanding`
     /// too, because their queue job may already have been removed.
-    private func settleInstallReservations(in layout: inout HomeLayout) {
+    ///
+    /// Takes the same app list `reconcile` is about to be given, so the key
+    /// written here is one reconcile keeps: reading the live data manager
+    /// while reconciling against an older publish let reconcile filter the
+    /// freshly placed icon out, and the app then came back at the next free
+    /// slot — one place past its pie.
+    private func settleInstallReservations(in layout: inout HomeLayout, apps newApps: [LCAppModel]) {
         var keyByBundle: [String: String] = [:]
-        var validKeys = Set<String>()
-        for app in DataManager.shared.model.apps {
+        var unplacedKeys: [String] = []
+        for app in newApps {
             guard let key = app.homeKey else { continue }
-            validKeys.insert(key)
             if keyByBundle[app.bundleIdentifier] == nil {
                 keyByBundle[app.bundleIdentifier] = key
+            }
+            // A key already on the screen is not a candidate: either this
+            // install is an update, or something else took the place.
+            if layout.slot(of: .app(key)) == nil, !unplacedKeys.contains(key) {
+                unplacedKeys.append(key)
             }
         }
 
         // Job ids still in the queue (an app list publish can arrive before
-        // the pump records the landing), plus finished installs waiting.
+        // the pump records the landing), plus finished installs waiting,
+        // earliest first so apps take the pies in the order they started.
         struct Candidate { let id: UUID; let bundleID: String; let homeKey: String? }
-        var candidates: [Candidate] = coordinator.downloadJobs.map {
+        var candidates: [Candidate] = coordinator.queuedSlotJobs().map {
             Candidate(id: $0.id, bundleID: $0.bundleID, homeKey: nil)
         }
-        for (jobID, landing) in coordinator.pendingLanding {
+        for (jobID, landing) in coordinator.pendingLanding.sorted(by: {
+            ($0.value.order, $0.key.uuidString) < ($1.value.order, $1.key.uuidString)
+        }) {
             if !candidates.contains(where: { $0.id == jobID }) {
                 candidates.append(Candidate(id: jobID, bundleID: landing.bundleID,
                                             homeKey: landing.homeKey))
@@ -411,24 +425,33 @@ final class HomeScreenModel {
         }
 
         for candidate in candidates {
-            // Prefer the exact key captured at install time, then bundle id.
+            let blank = Self.installReservation(for: candidate.id)
+            // No blank means an update, which already sits at its own icon.
+            guard layout.slot(of: blank) != nil else {
+                if coordinator.pendingLanding[candidate.id] != nil {
+                    coordinator.acknowledgeLanding(candidate.id)
+                }
+                continue
+            }
+            // Prefer the exact key captured at install time, then the bundle
+            // id, then — since a source lists a different id from the one the
+            // built app reports — the one new key still unplaced.
             var key: String?
-            if let exact = candidate.homeKey, validKeys.contains(exact) {
+            if let exact = candidate.homeKey, layout.slot(of: .app(exact)) == nil {
                 key = exact
-            } else {
-                key = keyByBundle[candidate.bundleID]
+            } else if let byBundle = keyByBundle[candidate.bundleID],
+                      layout.slot(of: .app(byBundle)) == nil {
+                key = byBundle
+            } else if candidate.homeKey == nil || keyByBundle[candidate.bundleID] == nil {
+                key = unplacedKeys.first
             }
             guard let key else {
                 // App list has not published the installed app yet; keep the
                 // landing record and its blank for the next sync.
                 continue
             }
-            let blank = Self.installReservation(for: candidate.id)
-            // New installs replace the slot their pie held; updates have no
-            // blank and already sit at their own icon.
-            if layout.slot(of: blank) != nil {
-                layout.replace(blank, with: .app(key))
-            }
+            unplacedKeys.removeAll { $0 == key }
+            layout.replace(blank, with: .app(key))
             if coordinator.pendingLanding[candidate.id] != nil {
                 coordinator.acknowledgeLanding(candidate.id)
             }
@@ -460,7 +483,7 @@ final class HomeScreenModel {
         // app in place, so reconcile sees that key as already placed and does
         // not append it at the end first (which moved every icon and replayed
         // a second animation — the "installed icon jumps and icons scatter").
-        settleInstallReservations(in: &updated)
+        settleInstallReservations(in: &updated, apps: newApps)
         updated.reconcile(withAppKeys: keys)
         applyInstallReservations(in: &updated)
         if updated != layout {

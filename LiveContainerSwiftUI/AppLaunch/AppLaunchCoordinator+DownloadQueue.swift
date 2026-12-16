@@ -291,7 +291,8 @@ extension AppLaunchCoordinator {
                         let bundleID = app.bundleIdentifier ?? job.bundleID
                         self.pendingLanding[job.id] = Landing(
                             bundleID: bundleID,
-                            homeKey: app.homeKey
+                            homeKey: app.homeKey,
+                            order: job.order
                         )
                         let landingID = job.id
                         Task { [weak self] in
