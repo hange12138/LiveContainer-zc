@@ -44,8 +44,7 @@ struct NCSourcesView: View {
     @State private var detailApp: AltStoreSourceApp?
 
     var body: some View {
-        NavigationStack {
-            // As in the old LC #46 page: each segment's scroll view is the
+        NavigationStack {            // As in the old LC #46 page: each segment's scroll view is the
             // navigation view's direct content, with the picker as its first
             // row. Scrolling up slides the picker under the bar and folds the
             // large title into the middle of it, so the bar keeps iOS 26/27
@@ -62,6 +61,8 @@ struct NCSourcesView: View {
             // Grouped canvas behind every segment, so white cards and chips
             // keep their contrast instead of merging into a flat white page.
             .background(Color(uiColor: .systemGroupedBackground))
+            // Green switches in Manage Sources and other source sheets.
+            .nativeGreenSwitches()
             .navigationTitle("nc.sources.title".loc)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -99,6 +100,21 @@ struct NCSourcesView: View {
                 reloadDownloadCount()
                 NCSourceUpdateMonitor.shared.refresh()
                 NCSourceUpdateMonitor.shared.markAllSeen()
+            }
+            // The page stays alive while installing collapses to the Home
+            // Screen, so coming back doesn't run onAppear again. Follow the
+            // loaded app list and the install finishing instead of waiting
+            // for a trip through the Updates segment to recompute "Open".
+            .onReceive(DataManager.shared.model.$apps) { _ in
+                refreshInstalled()
+            }
+            .onChange(of: coordinator.isInstalling) { _, installing in
+                if !installing {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(700))
+                        refreshInstalled()
+                    }
+                }
             }
             .onChange(of: updates.updates) { _, _ in
                 // Updates that arrive while the page is open have been seen.

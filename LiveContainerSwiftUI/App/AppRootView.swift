@@ -36,9 +36,11 @@ struct AppRootView: View {
         // over it: beside an iPad's Home button, as the iPad is turned.
         .environment(\.homeButtonEdge, HomeButtonEdge(sceneDelegate.interfaceOrientation))
         .appIconAppearance()
-        // Zeus's pink for buttons and links; switches keep iOS green.
+        // Buttons and links take the brand tint. Switches are restyled only
+        // inside settings/form screens: applying a switch ToggleStyle at the
+        // root also hits the Home long-press menu, whose Toggles are native
+        // check-mark menu rows and would render as oversized switches.
         .tint(AppAccent.color)
-        .nativeGreenSwitches()
         .task { HomeSystemAppIcons.shared.prewarm() }
     }
 

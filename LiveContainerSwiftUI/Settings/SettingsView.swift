@@ -33,5 +33,8 @@ struct SettingsView: View {
             }
         }
         .environment(connection)
+        // Native green switches across every Settings page (pushed views
+        // inherit it), scoped here so Home context menus are unaffected.
+        .nativeGreenSwitches()
     }
 }

@@ -432,6 +432,7 @@ struct LCAppSettingsView: View {
             }
 
         }
+        .nativeGreenSwitches()
         .navigationTitle(appInfo.displayName())
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow) {
