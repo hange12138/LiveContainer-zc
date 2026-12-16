@@ -79,10 +79,6 @@ struct HomeSourcesArtwork: View {
 
     @Environment(\.prefersDarkAppIcons) private var isDark
 
-    /// The device's own App Store icon when IconServices can draw it; the
-    /// glass drawn mark below is the fallback.
-    private let systemIcons = HomeSystemAppIcons.shared
-
     /// Azure, barely graded: the current tile is almost a flat blue, so a
     /// heavy gradient would read as a different icon.
     private var tileGradient: LinearGradient {
@@ -98,37 +94,32 @@ struct HomeSourcesArtwork: View {
     }
 
     var body: some View {
-        Group {
-            if let system = systemIcons.image(bundleID: HomeSystemAppIcons.appStore, dark: isDark) {
-                Image(uiImage: system)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    // Liquid-glass tile: the wallpaper blurs through a material base,
-                    // under a translucent azure wash and a soft top light.
-                    Rectangle().fill(.ultraThinMaterial)
+        // Drawn in-app so the light/dark tile follows the current appearance
+        // instantly; the IconServices disk cache could serve the opposite
+        // variant after a system appearance switch.
+        ZStack {
+            // Liquid-glass tile: the wallpaper blurs through a material base,
+            // under a translucent azure wash and a soft top light.
+            Rectangle().fill(.ultraThinMaterial)
 
-                    tileGradient
-                        .opacity(isDark ? 0.82 : 0.74)
+            tileGradient
+                .opacity(isDark ? 0.82 : 0.74)
 
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.30), Color.white.opacity(0.04), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+            LinearGradient(
+                colors: [Color.white.opacity(0.30), Color.white.opacity(0.04), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
 
-                    RadialGradient(
-                        colors: [Color.white.opacity(0.22), .clear],
-                        center: .topLeading,
-                        startRadius: 0,
-                        endRadius: size * 0.95
-                    )
+            RadialGradient(
+                colors: [Color.white.opacity(0.22), .clear],
+                center: .topLeading,
+                startRadius: 0,
+                endRadius: size * 0.95
+            )
 
-                    NCAppStoreGlyph()
-                        .frame(width: size, height: size)
-                }
-            }
+            NCAppStoreGlyph()
+                .frame(width: size, height: size)
         }
         .frame(width: size, height: size)
         .overlay(
@@ -136,12 +127,6 @@ struct HomeSourcesArtwork: View {
                 .stroke(Color.white.opacity(0.28), lineWidth: 0.7)
         )
         .clipShape(.rect(cornerRadius: cornerRadius))
-        .onAppear {
-            systemIcons.request(bundleID: HomeSystemAppIcons.appStore, dark: isDark)
-        }
-        .onChange(of: isDark) { _, dark in
-            systemIcons.request(bundleID: HomeSystemAppIcons.appStore, dark: dark)
-        }
         .accessibilityHidden(true)
     }
 }

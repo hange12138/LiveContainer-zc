@@ -55,12 +55,20 @@ final class AppLaunchCoordinator {
     /// Single drain task for downloaded jobs; nil when no pump is running.
     @ObservationIgnored var installPumpTask: Task<Void, Never>?
 
+    /// A finished install waiting for its Home Screen icon to settle into its
+    /// download slot. Holds the reservation blank past the queue job's removal.
+    struct Landing {
+        /// The source's bundle id, used as a fallback lookup.
+        let bundleID: String
+        /// The installed app's exact Home Screen key from the install result,
+        /// so a source/manifest bundle id that differs from the built app's
+        /// still lands in the right slot.
+        let homeKey: String?
+    }
+
     /// Jobs whose install just succeeded but whose icon has not yet settled
-    /// into its Home Screen reservation: `job id -> bundle id`. Unlike a
-    /// finished queue job this survives the job's removal, so the blank slot
-    /// holding the download's place is not deleted before the app list
-    /// publishes the new icon and the Home Screen replaces that blank.
-    var pendingLanding: [UUID: String] = [:]
+    /// into its Home Screen reservation: `job id -> landing`.
+    var pendingLanding: [UUID: Landing] = [:]
 
     /// Stops holding a finished install's reservation once its icon landed.
     func acknowledgeLanding(_ jobID: UUID) {

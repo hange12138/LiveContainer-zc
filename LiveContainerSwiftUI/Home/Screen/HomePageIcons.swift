@@ -154,9 +154,15 @@ struct HomePageIcons: View {
             if let slot = layout.slot(of: blank) {
                 center = self.center(of: slot, in: layout)
             } else {
-                let slot = working.nextFreeSlot
-                working.append(.app(""))
-                center = self.center(of: slot, in: working)
+                // Blank not written yet: reserve the same preferred page slot
+                // on a throwaway copy so pies still show immediately, in order.
+                let probe = HomeItem.blank(UUID().uuidString)
+                working.append(probe, preferringPage: model.page)
+                if let slot = working.slot(of: probe) {
+                    center = self.center(of: slot, in: working)
+                } else {
+                    center = .zero
+                }
             }
             return HomeQueuePlacement(job: job, center: center)
         }

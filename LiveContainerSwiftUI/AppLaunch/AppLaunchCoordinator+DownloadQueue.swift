@@ -286,10 +286,13 @@ extension AppLaunchCoordinator {
                     case .added(let app), .replaced(let app):
                         // Keep the reservation alive past this job's removal,
                         // until the Home Screen replaces the blank with the
-                        // installed icon. A timeout frees it if the app list
-                        // never settles (e.g. an update drawn over an icon).
+                        // installed icon. Remember the exact home key now: the
+                        // source bundle id can differ from the built app's.
                         let bundleID = app.bundleIdentifier ?? job.bundleID
-                        self.pendingLanding[job.id] = bundleID
+                        self.pendingLanding[job.id] = Landing(
+                            bundleID: bundleID,
+                            homeKey: app.homeKey
+                        )
                         let landingID = job.id
                         Task { [weak self] in
                             try? await Task.sleep(for: .seconds(20))

@@ -267,11 +267,12 @@ extension HomeLayout {
         return grid.origins[index] ?? nil
     }
 
-    /// Drops the empty places a page ends with, which hold nothing on screen,
-    /// so a page doesn't carry them on to the next launch.
+    /// Drops the empty gap places a page ends with, which hold nothing on
+    /// screen, so a page doesn't carry them on to the next launch. Download
+    /// reservations are kept: they hold an active install's slot.
     mutating func trimTrailingBlanks() {
         for page in pages.indices {
-            while let last = pages[page].last, last.isBlank {
+            while let last = pages[page].last, last.isBlank, !last.isInstallReservation {
                 pages[page].removeLast()
             }
         }

@@ -139,6 +139,18 @@ struct HomeLayout: Codable, Equatable, Sendable {
         insert(item, at: nextFreeSlot)
     }
 
+    /// Adds a download reservation on the page the person is looking at when
+    /// it still fits there, so its pie appears in an empty slot up front; a
+    /// full page falls back to the last page's next slot / a new page.
+    mutating func append(_ item: HomeItem, preferringPage preferred: Int?) {
+        if let page = preferred, page >= 0, page < pages.count,
+           fits(pages[page] + [item]) {
+            insert(item, at: .page(page, index: pages[page].count))
+        } else {
+            append(item)
+        }
+    }
+
     /// Takes an item out, wherever it is, a folder included. The page or
     /// folder it leaves can end up empty; `removeEmptyPages()` and
     /// `removeEmptyFolders()` tidy that up. A widget's settings stay, for
@@ -494,8 +506,10 @@ struct HomeLayout: Codable, Equatable, Sendable {
         var page = page
         while page < pages.count, !fits(pages[page]) {
             // The empty places at the end of a page give way before any icon
-            // does, so a page keeps the gaps icons were put down around.
-            while !fits(pages[page]), let blank = pages[page].last, blank.isBlank {
+            // does, but a download reservation is a real slot: it spills to
+            // the next page like an icon instead of being deleted.
+            while !fits(pages[page]), let blank = pages[page].last,
+                  blank.isBlank, !blank.isInstallReservation {
                 pages[page].removeLast()
             }
             // A page keeps its first item, which always fits on its own.

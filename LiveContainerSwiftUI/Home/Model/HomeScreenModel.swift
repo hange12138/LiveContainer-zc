@@ -213,9 +213,10 @@ final class HomeScreenModel {
                 _ = job.isUpdate
             }
             // Finished installs hold their blank until the icon settles.
-            for (jobID, bundleID) in coordinator.pendingLanding {
+            for (jobID, landing) in coordinator.pendingLanding {
                 _ = jobID
-                _ = bundleID
+                _ = landing.bundleID
+                _ = landing.homeKey
             }
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -375,7 +376,7 @@ final class HomeScreenModel {
         for job in jobs where !installed.contains(job.bundleID) {
             let blank = Self.installReservation(for: job.id)
             guard layout.slot(of: blank) == nil else { continue }
-            layout.append(blank)
+            layout.append(blank, preferringPage: page)
         }
         layout.removeEmptyPages()
         return layout != before
@@ -387,29 +388,49 @@ final class HomeScreenModel {
     /// too, because their queue job may already have been removed.
     private func settleInstallReservations(in layout: inout HomeLayout) {
         var keyByBundle: [String: String] = [:]
+        var validKeys = Set<String>()
         for app in DataManager.shared.model.apps {
-            guard let key = app.homeKey, keyByBundle[app.bundleIdentifier] == nil else { continue }
-            keyByBundle[app.bundleIdentifier] = key
-        }
-
-        // Job ids still in the queue, plus installs waiting for their icon.
-        var candidates: [(UUID, String)] = coordinator.downloadJobs.map { ($0.id, $0.bundleID) }
-        for (jobID, bundleID) in coordinator.pendingLanding {
-            if !candidates.contains(where: { $0.0 == jobID }) {
-                candidates.append((jobID, bundleID))
+            guard let key = app.homeKey else { continue }
+            validKeys.insert(key)
+            if keyByBundle[app.bundleIdentifier] == nil {
+                keyByBundle[app.bundleIdentifier] = key
             }
         }
 
-        for (jobID, bundleID) in candidates {
-            guard let key = keyByBundle[bundleID] else { continue }
-            let blank = Self.installReservation(for: jobID)
+        // Job ids still in the queue (an app list publish can arrive before
+        // the pump records the landing), plus finished installs waiting.
+        struct Candidate { let id: UUID; let bundleID: String; let homeKey: String? }
+        var candidates: [Candidate] = coordinator.downloadJobs.map {
+            Candidate(id: $0.id, bundleID: $0.bundleID, homeKey: nil)
+        }
+        for (jobID, landing) in coordinator.pendingLanding {
+            if !candidates.contains(where: { $0.id == jobID }) {
+                candidates.append(Candidate(id: jobID, bundleID: landing.bundleID,
+                                            homeKey: landing.homeKey))
+            }
+        }
+
+        for candidate in candidates {
+            // Prefer the exact key captured at install time, then bundle id.
+            var key: String?
+            if let exact = candidate.homeKey, validKeys.contains(exact) {
+                key = exact
+            } else {
+                key = keyByBundle[candidate.bundleID]
+            }
+            guard let key else {
+                // App list has not published the installed app yet; keep the
+                // landing record and its blank for the next sync.
+                continue
+            }
+            let blank = Self.installReservation(for: candidate.id)
             // New installs replace the slot their pie held; updates have no
             // blank and already sit at their own icon.
             if layout.slot(of: blank) != nil {
                 layout.replace(blank, with: .app(key))
             }
-            if coordinator.pendingLanding[jobID] != nil {
-                coordinator.acknowledgeLanding(jobID)
+            if coordinator.pendingLanding[candidate.id] != nil {
+                coordinator.acknowledgeLanding(candidate.id)
             }
         }
         layout.removeEmptyPages()

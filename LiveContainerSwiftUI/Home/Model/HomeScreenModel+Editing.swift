@@ -171,31 +171,21 @@ extension HomeScreenModel {
     /// widget yields no merge candidate (see `mergeCandidate`), so those keep
     /// their normal reflow and resize behaviour.
     private func followOverPage(center: CGPoint, metrics: HomeMetrics) {
+        // Arming reach stays short of the gap midpoint: between two icons the
+        // finger is in an insertion slot, so the page reorders at once; only
+        // close over an icon does reflow hold and the merge hover start. A
+        // wider zone (and a hold-over hysteresis) froze insertion and made
+        // folders form when the user only wanted to drop between icons.
         let armed = mergeCandidate(at: center, metrics: metrics,
                                    zoneScale: HomeDesign.mergeArmZone)
         if armed != blockedMerge {
             blockedMerge = nil
         }
-
-        // Hysteresis: while a merge hover is already running, keep its target
-        // through a slightly wider zone so a small wobble doesn't cancel and
-        // restart the wait. A fresh icon uses the tighter arming zone above.
-        let current = pendingMerge ?? drag?.mergeTarget
-        let held: HomeItem?
         if let armed, armed != blockedMerge {
-            held = armed
-        } else if let current, current != blockedMerge,
-                  isHoldingMerge(current, at: center, metrics: metrics) {
-            held = current
-        } else {
-            held = nil
-        }
-
-        if let target = held {
             reflowTask?.cancel()
             reflowTask = nil
             pendingTarget = nil
-            scheduleMerge(into: target)
+            scheduleMerge(into: armed)
             return
         }
 
@@ -209,16 +199,6 @@ extension HomeScreenModel {
         } else {
             scheduleReflow(to: target)
         }
-    }
-
-    /// Whether the finger is still within the wide hysteresis zone of an
-    /// icon a merge hover is already aimed at.
-    private func isHoldingMerge(_ item: HomeItem, at center: CGPoint, metrics: HomeMetrics) -> Bool {
-        let shown = drag?.preview ?? layout
-        guard let slot = shown.slot(of: item) else { return false }
-        let iconCenter = self.iconCenter(of: slot, in: shown, metrics: metrics)
-        let spot = HomeIconSpot(item: item, index: 0, center: iconCenter)
-        return isOverIcon(spot, center, metrics: metrics, zoneScale: HomeDesign.mergeKeepZone)
     }
 
     /// Keeps the place on the page the finger is over, which the icon goes

@@ -27,9 +27,6 @@ struct HomeSettingsArtwork: View {
 
     @Environment(\.prefersDarkAppIcons) private var isDark
 
-    /// The device's own Settings icon when IconServices can draw it.
-    private let systemIcons = HomeSystemAppIcons.shared
-
     /// How many teeth the outer gear of the current system's icon has.
     private static let teeth = 36
 
@@ -56,24 +53,14 @@ struct HomeSettingsArtwork: View {
     @MainActor private static var imageCache: [String: UIImage] = [:]
 
     var body: some View {
-        Group {
-            if let system = systemIcons.image(bundleID: HomeSystemAppIcons.preferences, dark: isDark) {
-                Image(uiImage: system)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                drawnArtwork
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: cornerRadius))
-        .onAppear {
-            systemIcons.request(bundleID: HomeSystemAppIcons.preferences, dark: isDark)
-        }
-        .onChange(of: isDark) { _, dark in
-            systemIcons.request(bundleID: HomeSystemAppIcons.preferences, dark: dark)
-        }
-        .accessibilityHidden(true)
+        // Drawn in-app rather than pulled from IconServices: the runtime
+        // system-artwork cache could hand back the previous light/dark variant
+        // after the system appearance changed (and cache it per OS build).
+        // This vector artwork follows `isDark` immediately and needs no cache.
+        drawnArtwork
+            .frame(width: size, height: size)
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .accessibilityHidden(true)
     }
 
     /// Whether this system wears the current icon: a tile with a silver double
