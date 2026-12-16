@@ -145,9 +145,8 @@ struct HomePageIcons: View {
         // in the same pass; don't keep drawing a pie for it, which would fall
         // back to a free slot after the blank became an icon and look like it
         // jumped.
-        let installed = Set(model.apps.values.map(\.bundleIdentifier))
         let jobs = coordinator.queuedSlotJobs().filter {
-            !installed.contains($0.bundleID) && !model.hasSettledInstall($0.id)
+            !model.hasSettledInstall($0.id)
         }
         var working = layout
         return jobs.map { job in

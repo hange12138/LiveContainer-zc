@@ -334,21 +334,25 @@ extension HomeScreenModel {
             return
         }
         let target = dropTarget(at: liftedIconCenter, metrics: metrics)
-        if target != drag.target {
-            drag.target = target
-            drag.preview = placedPreview(of: drag, at: target) ?? layout.moving(drag.item, with: drag.extras, to: target)
-            withAnimation(HomeDesign.reflow) {
-                self.drag = drag
-            }
-        }
+        // Build the final layout once, from the same place the finger is over,
+        // and use it for BOTH the fly-to animation and the committed drop.
+        // Previously a free cell could leave `drag.target` at the page's tail
+        // slot, so the icon flew to the tail first and then snapped back to
+        // `drag.place` when commitDrop re-ran `placing` — the visible bounce.
+        let preview = placedPreview(of: drag, at: target)
+            ?? layout.moving(drag.item, with: drag.extras, to: target)
+        drag.target = target
+        drag.preview = preview
         // Each icon that joined lands in its own place, after the first.
         for extra in drag.extras {
-            if let slot = drag.preview.slot(of: extra) {
-                drag.landing[extra] = iconCenter(of: slot, in: drag.preview, metrics: metrics)
+            if let slot = preview.slot(of: extra) {
+                drag.landing[extra] = iconCenter(of: slot, in: preview, metrics: metrics)
             }
         }
-        self.drag = drag
-        let destination = iconCenter(of: drag.preview.slot(of: drag.item) ?? drag.target, in: drag.preview, metrics: metrics)
+        withAnimation(HomeDesign.reflow) {
+            self.drag = drag
+        }
+        let destination = iconCenter(of: preview.slot(of: drag.item) ?? target, in: preview, metrics: metrics)
         withAnimation(HomeDesign.drop) {
             liftedIconCenter = destination
             isDropping = true
@@ -461,12 +465,9 @@ extension HomeScreenModel {
         guard let drag else {
             return
         }
-        if case .page(let page, _) = drag.target, let place = drag.place, let metrics,
-           let placed = layout.placing(drag.item, with: drag.extras, onPage: page, at: place,
-                                       near: liftedIconCenter, on: metrics) {
-            finishDrop(with: placed)
-            return
-        }
+        // drag.preview is the exact layout dragEnded animated to: committing
+        // it guarantees the icon stays in the cell it just flew to instead of
+        // being re-placed a second time and jumping.
         finishDrop(with: drag.preview)
     }
 

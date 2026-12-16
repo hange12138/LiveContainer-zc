@@ -388,8 +388,11 @@ final class HomeScreenModel {
             }
         }
 
-        let installed = Set(DataManager.shared.model.apps.map(\.bundleIdentifier))
-        for job in jobs where !installed.contains(job.bundleID) && !settledInstallJobIDs.contains(job.id) {
+        // Every active non-update job owns a slot, even when another copy
+        // with the same bundle id is already installed: choosing "install
+        // another copy" creates a new home key and must still land in its pie,
+        // not at reconcile's first free cell at the top of the page.
+        for job in jobs where !settledInstallJobIDs.contains(job.id) {
             let blank = Self.installReservation(for: job.id)
             guard layout.slot(of: blank) == nil else { continue }
             // Fill a gap the user left on the visible page first, so the pie
@@ -417,13 +420,14 @@ final class HomeScreenModel {
         let availableKeys = Set(newApps.compactMap(\.homeKey))
         for app in newApps {
             guard let key = app.homeKey else { continue }
-            if keyByBundle[app.bundleIdentifier] == nil {
-                keyByBundle[app.bundleIdentifier] = key
-            }
-            // A key already on the screen is not a candidate: either this
-            // install is an update, or something else took the place.
+            // Only keys not already on the screen are candidates: a key that
+            // is already placed is either this install's update or another
+            // copy, and must never be pulled out of its own cell to fill a pie.
             if layout.slot(of: .app(key)) == nil, !unplacedKeys.contains(key) {
                 unplacedKeys.append(key)
+                if keyByBundle[app.bundleIdentifier] == nil {
+                    keyByBundle[app.bundleIdentifier] = key
+                }
             }
         }
 
@@ -431,18 +435,30 @@ final class HomeScreenModel {
         // downloading/waiting job must never consume another app's new key:
         // that fallback is what put the first-finished app into an earlier
         // job's slot ("the third download jumped to the front").
-        struct Placement { let id: UUID; let bundleID: String; let homeKey: String? }
+        struct Placement {
+            let id: UUID
+            let bundleID: String
+            let homeKey: String?
+            let isLanded: Bool
+        }
         var placements: [Placement] = coordinator.pendingLanding
             .sorted { ($0.value.order, $0.key.uuidString) < ($1.value.order, $1.key.uuidString) }
-            .map { Placement(id: $0.key, bundleID: $0.value.bundleID, homeKey: $0.value.homeKey) }
+            .map { Placement(id: $0.key, bundleID: $0.value.bundleID,
+                             homeKey: $0.value.homeKey, isLanded: true) }
 
         let landedIDs = Set(placements.map(\.id))
         for job in coordinator.queuedSlotJobs() where !landedIDs.contains(job.id) {
             // Covers an install whose app published just before its landing
             // record was written; resolved by bundle id below.
-            placements.append(Placement(id: job.id, bundleID: job.bundleID, homeKey: nil))
+            placements.append(Placement(id: job.id, bundleID: job.bundleID,
+                                        homeKey: nil, isLanded: false))
         }
 
+        // pendingLanding order equals serial install (append) order, so the
+        // first landed pie pairs with the first not-yet-placed new home key.
+        // If an app key was appended by reconcile at the page's front cell
+        // (a first free cell), `replace` removes it from there and restores
+        // it into its own pie cell, so it can never remain at the front.
         for placement in placements {
             let blank = Self.installReservation(for: placement.id)
             // No blank means an update, which already sits at its own icon.
@@ -455,26 +471,28 @@ final class HomeScreenModel {
 
             var key: String?
             // The exact key remains eligible even if reconcile already put it
-            // at the end. `replace` removes that provisional icon and puts it
-            // back into this job's blank, restoring the pie's original cell.
+            // at the page's first free cell. `replace` removes that provisional
+            // icon and puts it back into this job's blank.
             if let exact = placement.homeKey, availableKeys.contains(exact) {
                 key = exact
             } else if let byBundle = keyByBundle[placement.bundleID] {
                 key = byBundle
-            } else if coordinator.pendingLanding[placement.id] != nil, unplacedKeys.count == 1 {
+            } else if placement.isLanded, let next = unplacedKeys.first {
                 // A source can report a different bundle id than the built
-                // app; with exactly one new key it is unambiguously this
-                // finished install. Never guess among several.
-                key = unplacedKeys.first
+                // app, or homeKey can differ from the record. Installs are
+                // serial, so the earliest landed pie owns the earliest new
+                // key. Only finished installs use this fallback; an active
+                // download can never steal a new icon.
+                key = next
             }
 
             guard let key else {
-                // The app list has not published this install yet (or the
-                // match is ambiguous): keep the pie and landing record for
-                // the next sync instead of taking another job's icon.
+                // The app list has not published this install yet: keep the
+                // pie and landing record for the next sync.
                 continue
             }
             unplacedKeys.removeAll { $0 == key }
+            keyByBundle = keyByBundle.filter { $0.value != key }
             layout.replace(blank, with: .app(key))
             settledInstallJobIDs.insert(placement.id)
             if coordinator.pendingLanding[placement.id] != nil {

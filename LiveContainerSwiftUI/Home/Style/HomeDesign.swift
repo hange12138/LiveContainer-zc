@@ -491,9 +491,6 @@ enum HomeDesign {
     /// icon's size: most of the icon. Beside it, the dragged icon goes before
     /// it over its left half and after it over its right half.
     static let mergeZone = 0.46
-    /// The tighter overlap required when the finger is let go at once without
-    /// the hover timer, so a quick drop beside an icon doesn't make a folder.
-    static let releaseMergeZone = 0.4
     /// How far from an icon's center the page holds still instead of sliding
     /// its icons out of the way. Approaching an icon the page must not reflow
     /// at once: the target would leave from under the finger before the hover
@@ -506,11 +503,6 @@ enum HomeDesign {
     /// a folder, and how much longer over a folder before the folder opens to
     /// take it at a place of its choosing.
     static let mergeDelay = Duration.milliseconds(320)
-    // Page values match the open-source zContainer behaviour. The page must
-    // use delayed reflow (see followOverPage), otherwise these hit timings are
-    // undermined by a moving target regardless of the constants chosen.
-    static let pageMergeZone = 0.4
-    static let pageMergeDelay = Duration.milliseconds(350)
     static let folderHoverOpenDelay = Duration.milliseconds(650)
     /// The glass a new folder would be, growing behind the icon it would
     /// hold, and how small that icon gets inside it.
