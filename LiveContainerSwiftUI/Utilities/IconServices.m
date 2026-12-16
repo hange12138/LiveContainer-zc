@@ -559,3 +559,49 @@ static BOOL NCSystemIconUsable(UIImage* image, BOOL strictGear) {
 }
 
 @end
+
+
+/// Mean luminance (0…1) of an icon's opaque pixels, or -1 without an image.
+/// Sampled at 32×32 with the corners' transparency ignored, so it reads the
+/// artwork itself: a dark-mode tile is markedly darker than its light one.
+CGFloat NCImageMeanLuminance(UIImage *image) {
+    CGImageRef cgImage = image.CGImage;
+    if(!cgImage) {
+        return -1;
+    }
+    const size_t side = 32;
+    const size_t count = side * side;
+    uint8_t pixels[32 * 32 * 4] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+        pixels, side, side, 8, side * 4, colorSpace,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(colorSpace);
+    if(!context) {
+        return -1;
+    }
+    CGContextSetInterpolationQuality(context, kCGInterpolationMedium);
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), cgImage);
+    CGContextRelease(context);
+
+    CGFloat total = 0;
+    size_t counted = 0;
+    for(size_t i = 0; i < count; i++) {
+        const uint8_t* pixel = pixels + i * 4;
+        if(pixel[3] < 64) {
+            continue;
+        }
+        // Premultiplied: undo that so a semi-transparent edge pixel counts
+        // for its own colour instead of reading as black.
+        CGFloat alpha = pixel[3] / 255.0f;
+        CGFloat red = MIN(1.0f, pixel[0] / 255.0f / alpha);
+        CGFloat green = MIN(1.0f, pixel[1] / 255.0f / alpha);
+        CGFloat blue = MIN(1.0f, pixel[2] / 255.0f / alpha);
+        total += 0.2126f * red + 0.7152f * green + 0.0722f * blue;
+        counted++;
+    }
+    if(counted == 0) {
+        return -1;
+    }
+    return total / counted;
+}
