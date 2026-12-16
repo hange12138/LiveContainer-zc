@@ -35,7 +35,7 @@ final class HomeSystemAppIcons {
         if let cached = memory[key] {
             return cached
         }
-        let url = cacheURL(bundleID: bundleID, dark: dark)
+        let url = Self.cacheURL(bundleID: bundleID, dark: dark)
         if let disk = UIImage(contentsOfFile: url.path(percentEncoded: false)) {
             memory[key] = disk
             return disk
@@ -72,7 +72,7 @@ final class HomeSystemAppIcons {
 
     nonisolated private static func persist(_ image: UIImage, bundleID: String, dark: Bool) {
         guard let png = image.pngData() else { return }
-        let url = cacheURL(bundleID: bundleID, dark: dark)
+        let url = Self.cacheURL(bundleID: bundleID, dark: dark)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         try? png.write(to: url, options: .atomic)
