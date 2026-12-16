@@ -210,6 +210,30 @@ extension AppLaunchCoordinator {
         }
     }
 
+    /// Drops queued source downloads/waits for an app that was just installed
+    /// from an IPA (or another path). Without this the Home pie was replaced
+    /// by the real icon while the Sources card kept showing its old download
+    /// ring because the active job still matched the bundle id.
+    func cancelJobsReplacedByInstall(bundleID: String, excluding reservedJobID: UUID?) {
+        let matches = downloadJobs.filter {
+            $0.id != reservedJobID && $0.isActive && $0.bundleID == bundleID
+        }
+        for job in matches {
+            switch job.phase {
+            case .downloading:
+                job.phase = .cancelled
+                job.download.cancel()
+                job.cleanupFiles()
+            case .waiting:
+                job.phase = .cancelled
+                job.cleanupFiles()
+            default:
+                continue
+            }
+            downloadJobs.removeAll { $0.id == job.id }
+        }
+    }
+
     private func finishCancelled(_ job: NCDownloadJob) {
         job.phase = .cancelled
         job.cleanupFiles()

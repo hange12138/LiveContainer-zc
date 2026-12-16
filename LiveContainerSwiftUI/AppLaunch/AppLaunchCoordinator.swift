@@ -610,6 +610,8 @@ final class AppLaunchCoordinator {
                 sharedModel.arm32EmuApps.removeAll { $0 == appToReplace }
             }
             isOldAppReplaced = true
+            cancelJobsReplacedByInstall(bundleID: newAppModel.bundleIdentifier,
+                                        excluding: reservingJobID)
             return .replaced(newAppModel)
         }
 
@@ -634,6 +636,8 @@ final class AppLaunchCoordinator {
         if finalNewApp.is32bitEmulator {
             sharedModel.arm32EmuApps.append(newAppModel)
         }
+        cancelJobsReplacedByInstall(bundleID: newAppModel.bundleIdentifier,
+                                    excluding: reservingJobID)
         return .added(newAppModel)
     }
 

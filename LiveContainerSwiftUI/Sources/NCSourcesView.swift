@@ -99,7 +99,6 @@ struct NCSourcesView: View {
                 refreshInstalled()
                 reloadDownloadCount()
                 NCSourceUpdateMonitor.shared.refresh()
-                NCSourceUpdateMonitor.shared.markAllSeen()
             }
             // The page stays alive while installing collapses to the Home
             // Screen, so coming back doesn't run onAppear again. Follow the
@@ -118,7 +117,6 @@ struct NCSourcesView: View {
             }
             .onChange(of: updates.updates) { _, _ in
                 // Updates that arrive while the page is open have been seen.
-                NCSourceUpdateMonitor.shared.markAllSeen()
             }
             .onChange(of: downloadsPageEnabled) { _, on in
                 // The downloads segment can vanish under the selection; fall

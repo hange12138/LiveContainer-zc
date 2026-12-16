@@ -457,7 +457,9 @@ enum HomeDesign {
     /// 13 and 3 points on an iPhone, whatever the size of its icons, as iOS
     /// draws them, and in proportion on an iPad's bigger icons.
     static func folderMini(iconSize: Double) -> (size: Double, gap: Double) {
-        let scale = max(iconSize / 68, 1)
+        // Linear in the icon side so the resting 1x1 tile and the zoom's
+        // start places use identical mini icon rects at every device scale.
+        let scale = max(iconSize, 1) / 68
         return (13 * scale, 3 * scale)
     }
     /// An open folder's panel's corner radius, as a share of an icon: 40

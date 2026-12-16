@@ -41,6 +41,7 @@ struct AppRootView: View {
         // root also hits the Home long-press menu, whose Toggles are native
         // check-mark menu rows and would render as oversized switches.
         .tint(AppAccent.color)
+        .task { NCSourceUpdateMonitor.shared.refresh() }
     }
 
     /// Closes what's open over the Home Screen, like Settings, when

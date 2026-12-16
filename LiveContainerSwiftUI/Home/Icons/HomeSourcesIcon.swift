@@ -26,16 +26,18 @@ struct HomeSourcesIcon: View {
                 // snapshot takes the modifier's own shape.
                 .clipShape(.rect(cornerRadius: metrics.iconCornerRadius))
                 .modifier(HomeIconPointerLift(cornerRadius: metrics.iconCornerRadius))
-                .modifier(zoomSource)
+                // Badge is inside the zoom source so it scales and clips with
+                // the icon when Sources opens and returns (iOS 27 behaviour).
                 .overlay(alignment: .topTrailing) {
                     if updateMonitor.badgeCount > 0 {
                         HomeSourcesCountBadge(count: updateMonitor.badgeCount,
                                               iconSize: metrics.iconSize)
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            .transition(.scale(scale: 0.45).combined(with: .opacity))
                     }
                 }
-                .animation(.spring(response: 0.32, dampingFraction: 0.72),
+                .animation(.spring(response: 0.36, dampingFraction: 0.7),
                            value: updateMonitor.badgeCount)
+                .modifier(zoomSource)
                 .onAppear { NCSourceUpdateMonitor.shared.refresh() }
             if showsLabel {
                 HomeIconLabel(title: "nc.sources.title".loc)
@@ -49,21 +51,22 @@ struct HomeSourcesCountBadge: View {
     let count: Int
     let iconSize: Double
 
-    // Compact iOS-style badge: roughly a third of the icon, never the large
-    // 0.46 capsule the earlier build used.
-    private var diameter: Double { max(iconSize * 0.32, 15) }
+    // iOS 27 badge: red circle for a single digit, capsule for 2+ digits,
+    // about 30% of the icon's width, system red with a subtle rim.
+    private var diameter: Double { max(iconSize * 0.30, 17) }
 
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: diameter * 0.60, weight: .semibold, design: .rounded))
+            .font(.system(size: diameter * 0.58, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.horizontal, diameter * 0.22)
+            .padding(.horizontal, count > 9 ? diameter * 0.24 : 0)
             .frame(minWidth: diameter, minHeight: diameter)
-            .background(Color.red, in: Capsule(style: .continuous))
-            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.5))
-            .offset(x: iconSize * 0.05, y: -iconSize * 0.05)
+            .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
+            .shadow(color: Color.black.opacity(0.18), radius: 1.2, y: 0.6)
+            .offset(x: iconSize * 0.04, y: -iconSize * 0.04)
             .accessibilityLabel("lc.sources.segment.updatesWithCount".localizeWithFormat(Int64(count)))
     }
 }

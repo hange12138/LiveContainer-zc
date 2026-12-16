@@ -57,20 +57,17 @@ struct HomeFolderPlaces {
             return smallRects().prefix(min(count, HomeFolderMetrics.columns * HomeFolderMetrics.columns))
                 .map { Place(rect: $0, opensFolder: false) }
         case .wide, .tall:
-            // Two icons fill the tile between them; three take a place each,
-            // and the icons past them gather in the third.
-            if count <= 2 {
-                return cellsAlong(division: count).map { Place(rect: $0, opensFolder: false) }
-            }
+            // Fixed three places along the long side, preserving their size
+            // regardless of count: 1–2 icons show in place(s) 1/(2) with the
+            // rest empty; 3 fill all three; 4+ keep the first two and turn
+            // the third into a 2x2 mini cluster for the remaining icons.
             let cells = cellsAlong(division: 3)
             guard cells.count == 3 else {
                 return []
             }
-            if count == 3 {
-                return cells.map { Place(rect: $0, opensFolder: false) }
+            if count <= 3 {
+                return cells.prefix(count).map { Place(rect: $0, opensFolder: false) }
             }
-            // Three icons fit as they are; past them the third place holds the
-            // rest as a 2x2 cluster, as a large folder's last place does.
             var drawn = cells.prefix(2).map { Place(rect: $0, opensFolder: false) }
             for index in 0..<min(count - 2, 4) {
                 drawn.append(Place(rect: clusterRect(in: cells[2], index: index), opensFolder: true))

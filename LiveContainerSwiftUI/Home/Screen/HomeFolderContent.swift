@@ -60,11 +60,13 @@ struct HomeFolderContent: View {
             // The glass, from the icon's frame and corners to the panel's, the
             // same frosted glass as the folder's icon, so it grows out of it.
             let glass = isShown ? panel : icon
-            // Out of a large folder's tile the glass starts at that tile's own
-            // corners, so its first frame doesn't square them off.
-            let tileRadius = model.isLargeFolder(.folder(id))
-                ? min(icon.width, icon.height) * 0.17
-                : metrics.iconCornerRadius
+            // Match the exact resting corner of the folder's tile (icon,
+            // 2x1, 1x2 or 2x2) so opening and especially shrinking back
+            // never jumps to a different radius on the final frame.
+            let tileRadius = HomeFolderCorner.radius(
+                size: icon.size,
+                progress: model.isLargeFolder(.folder(id)) ? 1 : 0
+            )
             Color.clear
                 .frame(width: glass.width, height: glass.height)
                 .homeFolderGlass(cornerRadius: isShown ? folderMetrics.cornerRadius : tileRadius)
