@@ -8,68 +8,97 @@ import UIKit
 import Observation
 import ObjectiveC
 
+/// The Home Screen flips itself horizontally while the right-edge swipe is
+/// driving the system's zoom dismissal, so the whole world the system sees is
+/// a mirror image of the real one: the right edge becomes the leading edge,
+/// a leftward drag becomes a rightward one, and the system's own zoom
+/// dismissal therefore shrinks the screen toward its icon from right to left.
+/// The Home Screen's own SwiftUI content counter-flips so it stays upright.
+@MainActor
+@Observable
+final class HomeEdgeFlipState {
+    static let shared = HomeEdgeFlipState()
+    var isFlipped = false
+    /// Called once the Home Screen has drawn its unflipped layout, so the
+    /// window can be un-mirrored in the very same frame.
+    @ObservationIgnored var onUnflipped: (() -> Void)?
+
+    /// The Home Screen's geometry changed. Once it has redrawn unflipped,
+    /// hand control back to whoever is waiting to un-mirror the window.
+    func homeGeometryDidUpdate() {
+        guard !isFlipped, let callback = onUnflipped else { return }
+        onUnflipped = nil
+        callback()
+    }
+}
+
 /// Owns the mirrored "world" while a right-edge swipe is driving the system's
-/// zoom dismissal: the flipped window, the counter-flipped Home Screen, the
-/// counter-flipped drawing of the presented screen and the counter-flipped
-/// wallpaper. Everything is applied and undone with plain UIKit transforms on
-/// the main thread, so the whole world turns around in one frame - SwiftUI's
-/// own layout is never mirrored, and none of its transition snapshots are
-/// taken from a mirrored view.
+/// zoom dismissal: the flipped window, the counter-flipped drawing of the
+/// presented screen and the counter-flipped wallpaper. It is a singleton so
+/// the hand-back that waits for SwiftUI to redraw the Home Screen unflipped
+/// still completes even after the swipe's host view has been torn down.
 @MainActor
 final class HomeMirrorWorld {
     static let shared = HomeMirrorWorld()
 
     private weak var window: UIWindow?
     private weak var cardView: UIView?
-    private weak var homeWrapper: MirrorWrapperView?
     private var isWorldMirrored = false
+    private var isRestoring = false
+    private var fallback: DispatchWorkItem?
 
     var isMirrored: Bool { isWorldMirrored }
 
     func flip(window: UIWindow, cardView: UIView?) {
+        fallback?.cancel()
+        fallback = nil
+        isRestoring = false
+        HomeEdgeFlipState.shared.onUnflipped = nil
         self.window = window
         self.cardView = cardView
-        ensureWrapper(in: window)?.transform = CGAffineTransform(scaleX: -1, y: 1)
         cardView?.layer.sublayerTransform = CATransform3DMakeScale(-1, 1, 1)
         HomeWallpaperLayer.shared.setMirrorFlipped(true)
         isWorldMirrored = true
+        HomeEdgeFlipState.shared.isFlipped = true
         UIView.performWithoutAnimation {
             window.transform = CGAffineTransform(scaleX: -1, y: 1)
         }
     }
 
-    /// Puts the root controller's view inside a plain container once, so the
-    /// mirror can be applied and removed instantaneously without touching
-    /// SwiftUI at all.
-    private func ensureWrapper(in window: UIWindow) -> UIView? {
-        if let wrapper = homeWrapper, wrapper.superview === window { return wrapper }
-        if let existing = window.subviews.compactMap({ $0 as? MirrorWrapperView }).first {
-            homeWrapper = existing
-            return existing
+    /// Puts the world back. The window is un-mirrored in the same frame the
+    /// Home Screen finishes redrawing itself unflipped, so the desktop is
+    /// never shown mirrored on the way back.
+    func restore() {
+        guard isWorldMirrored, !isRestoring else { return }
+        isRestoring = true
+        if HomeEdgeFlipState.shared.isFlipped {
+            HomeEdgeFlipState.shared.onUnflipped = { [weak self] in
+                self?.finish()
+            }
+            HomeEdgeFlipState.shared.isFlipped = false
+            let work = DispatchWorkItem { [weak self] in
+                self?.finish()
+            }
+            fallback = work
+            // The double-flipped world already looks upright, so waiting
+            // longer for SwiftUI to report its redraw is invisible; a short
+            // timeout would un-mirror the window before SwiftUI has drawn and
+            // flash the desktop mirrored for a frame.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        } else {
+            finish()
         }
-        guard let rootView = window.rootViewController?.view else { return nil }
-        let wrapper = MirrorWrapperView(frame: window.bounds)
-        wrapper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        wrapper.backgroundColor = .clear
-        let index = window.subviews.firstIndex(of: rootView) ?? 0
-        window.insertSubview(wrapper, at: index)
-        rootView.removeFromSuperview()
-        wrapper.addSubview(rootView)
-        rootView.frame = wrapper.bounds
-        rootView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        homeWrapper = wrapper
-        return wrapper
     }
 
-    /// Undoes everything synchronously in a single frame: the window, the Home
-    /// Screen, the wallpaper and the presented screen's drawing all come back
-    /// at once, so no frame is ever shown half-mirrored.
-    func restore() {
-        guard isWorldMirrored else { return }
+    private func finish() {
+        guard isWorldMirrored || isRestoring else { return }
         isWorldMirrored = false
+        isRestoring = false
+        HomeEdgeFlipState.shared.onUnflipped = nil
+        fallback?.cancel()
+        fallback = nil
         cardView?.layer.sublayerTransform = CATransform3DIdentity
         cardView = nil
-        homeWrapper?.transform = .identity
         HomeWallpaperLayer.shared.setMirrorFlipped(false)
         if let window {
             UIView.performWithoutAnimation {
@@ -79,8 +108,6 @@ final class HomeMirrorWorld {
         window = nil
     }
 }
-
-private final class MirrorWrapperView: UIView {}
 
 /// Mirrors the system's leading-edge interactive zoom dismissal onto the
 /// trailing edge, without touching the original gesture.
@@ -108,6 +135,8 @@ final class HomeNativeZoomMirror {
 
     private var restoreWork: DispatchWorkItem?
     private var endTime: Date?
+    private var isFlipped = false
+    private var isPreArmed = false
 
     /// Installs the mirrored recogniser if the system's leading-edge zoom
     /// gesture can be found. Returns true when a native mirror is in place.
@@ -153,6 +182,13 @@ final class HomeNativeZoomMirror {
     /// never modified.
     func remove() {
         restoreNow()
+        isPreArmed = false
+        if HomeMirrorWorld.shared.isMirrored {
+            HomeMirrorWorld.shared.restore()
+        } else if !isFlipped {
+            HomeEdgeFlipState.shared.onUnflipped = nil
+            HomeEdgeFlipState.shared.isFlipped = false
+        }
         if let mirroredRecognizer {
             installedWindow?.removeGestureRecognizer(mirroredRecognizer)
         }
@@ -167,13 +203,32 @@ final class HomeNativeZoomMirror {
 
     // MARK: Mirroring the world while the swipe is in flight
 
+    /// Called as soon as a finger lands on the trailing edge, before a swipe
+    /// is recognised. Flipping the Home Screen's SwiftUI content right away
+    /// means its mirrored geometry is already laid out by the time the system
+    /// asks where the zoom source (the icon) is, so the zoom lands on it.
+    /// The Home Screen is behind the opaque presented screen at this point,
+    /// so nothing visible changes yet.
+    fileprivate func edgeTouchBegan() {
+        guard !HomeMirrorWorld.shared.isMirrored else { return }
+        isPreArmed = true
+        HomeEdgeFlipState.shared.isFlipped = true
+    }
+
+    fileprivate func edgeTouchAborted() {
+        guard !HomeMirrorWorld.shared.isMirrored, isPreArmed else { return }
+        isPreArmed = false
+        HomeEdgeFlipState.shared.isFlipped = false
+    }
+
     fileprivate func swipeBegan() {
+        isPreArmed = false
         guard let window = installedWindow else { return }
-        isWaitingForTransition = false
         restoreWork?.cancel()
         restoreWork = nil
         endTime = nil
         if !HomeMirrorWorld.shared.isMirrored {
+            isFlipped = true
             let controller = presentedController ?? topPresentedController(in: window)
             presentedController = controller
             var cardView: UIView?
@@ -185,7 +240,7 @@ final class HomeNativeZoomMirror {
     }
 
     fileprivate func swipeEnded() {
-        guard HomeMirrorWorld.shared.isMirrored else { return }
+        guard isFlipped || HomeMirrorWorld.shared.isMirrored else { return }
         if endTime == nil { endTime = Date() }
         scheduleSettleCheck()
     }
@@ -199,36 +254,25 @@ final class HomeNativeZoomMirror {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
     }
 
-    private var isWaitingForTransition = false
-
     private func checkSettled() {
-        guard HomeMirrorWorld.shared.isMirrored else { return }
+        guard isFlipped || HomeMirrorWorld.shared.isMirrored else { return }
         let presented = presentedController
-        let elapsed = Date().timeIntervalSince(endTime ?? Date())
-
-        // The dismissal is driven by UIKit's transition coordinator: wait for
-        // its completion so the whole zoom animation - including the landing
-        // on the icon - finishes in the mirrored world before it is undone.
-        if !isWaitingForTransition, let coordinator = presented?.transitionCoordinator {
-            isWaitingForTransition = true
-            coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                self?.restoreNow()
-            }
-        }
-
         let gone = presented.map { $0.viewIfLoaded?.window == nil } ?? false
+        // A dismissing screen can leave the window before its zoom animation
+        // has finished, so don't restore the world while the transition is
+        // still running: the animation (and any snapshot it lands with) must
+        // still be seen inside the mirrored world.
         let transitioning = presented?.transitionCoordinator != nil
+        let elapsed = Date().timeIntervalSince(endTime ?? Date())
         let atRest = presented.map(Self.isCardAtRest) ?? true
-        if elapsed > 1.6 {
+        // A dismissing screen can leave the window at the start of its
+        // completion animation, so leaving the window is not a finish signal:
+        // wait for the card to settle back (cancelled swipe) or for SwiftUI's
+        // onDismiss (presentedScreenDidClose restores the world).
+        if elapsed > 0.55 && (atRest || elapsed > 1.2) && !transitioning {
             restoreNow()
-        } else if !transitioning {
-            if gone && elapsed > 0.15 {
-                restoreNow()
-            } else if elapsed > 0.5 && atRest {
-                restoreNow()
-            } else {
-                scheduleSettleCheck()
-            }
+        } else if elapsed > 1.8 {
+            restoreNow()
         } else {
             scheduleSettleCheck()
         }
@@ -250,8 +294,14 @@ final class HomeNativeZoomMirror {
         restoreWork?.cancel()
         restoreWork = nil
         endTime = nil
-        isWaitingForTransition = false
-        HomeMirrorWorld.shared.restore()
+        isPreArmed = false
+        isFlipped = false
+        if HomeMirrorWorld.shared.isMirrored {
+            HomeMirrorWorld.shared.restore()
+        } else {
+            HomeEdgeFlipState.shared.onUnflipped = nil
+            HomeEdgeFlipState.shared.isFlipped = false
+        }
     }
 
     private func topPresentedController(in window: UIWindow) -> UIViewController? {
@@ -426,6 +476,10 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
             startPoint = point
             latestPoint = point
             samples = [(touch.timestamp, point)]
+            if let window = self.view as? UIWindow,
+               point.x >= window.bounds.width - 30 {
+                mirror?.edgeTouchBegan()
+            }
         }
         super.touchesBegan(touches, with: event)
     }
@@ -446,11 +500,18 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        let wasPossible = state == .possible || state == .failed
         super.touchesEnded(touches, with: event)
+        if wasPossible { mirror?.edgeTouchAborted() }
+        // Keep the tracking data: the system's handler reads the final travel
+        // and speed while it completes the dismissal. It is cleared when the
+        // gesture resets, and overwritten by the next touch that begins.
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        let wasPossible = state == .possible || state == .failed
         super.touchesCancelled(touches, with: event)
+        if wasPossible { mirror?.edgeTouchAborted() }
     }
 
     override func reset() {

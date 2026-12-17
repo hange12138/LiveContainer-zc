@@ -72,6 +72,11 @@ struct HomeFolderContent: View {
             Color.clear
                 .frame(width: glass.width, height: glass.height)
                 .homeFolderGlass(cornerRadius: isShown ? folderMetrics.cornerRadius : tileRadius)
+                // The Liquid Glass effect view doesn't clip itself while its
+                // frame animates, so its square corners stick out for a frame
+                // as the panel shrinks back into the icon. Clip to the same
+                // rounded shape the glass is given.
+                .clipShape(.rect(cornerRadius: isShown ? folderMetrics.cornerRadius : tileRadius, style: .continuous))
                 .position(x: glass.midX, y: glass.midY)
                 .opacity(isLetOut ? 0 : 1)
                 .allowsHitTesting(false)

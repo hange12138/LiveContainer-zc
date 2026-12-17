@@ -19,11 +19,26 @@ struct HomeZoomSource: ViewModifier {
     /// the icon doesn't come back square-cornered as it opens. 0 for none.
     var cornerRadius: Double = 0
 
+    @State private var edgeFlip = HomeEdgeFlipState.shared
+
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *), let namespace {
-            content.matchedTransitionSource(id: id, in: namespace) { source in
-                source.clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-            }
+            // While the right-edge swipe mirrors the world, SwiftUI's zoom
+            // source preview snapshots this view from inside the mirrored
+            // context and lands upside down. Make the source's own drawing
+            // transparent in that state (the system still gets its geometry)
+            // and show an identical unmarked copy in its place, which stays
+            // upright because the world it is drawn in is double-flipped.
+            content
+                .opacity(edgeFlip.isFlipped ? 0 : 1)
+                .matchedTransitionSource(id: id, in: namespace) { source in
+                    source.clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+                }
+                .overlay {
+                    if edgeFlip.isFlipped {
+                        content
+                    }
+                }
         } else {
             content
         }
