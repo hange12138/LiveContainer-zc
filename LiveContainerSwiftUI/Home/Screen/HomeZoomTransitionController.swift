@@ -432,6 +432,9 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
         private var screenEdgeRecognizer: UIScreenEdgePanGestureRecognizer?
         private var fallbackRecognizer: EdgeStartPanGestureRecognizer?
         private weak var activeRecognizer: UIGestureRecognizer?
+        /// Mirrors the system leading-edge zoom gesture onto the right edge.
+        private let nativeMirror = HomeNativeZoomMirror()
+        private var nativeMirrorWorkItems: [DispatchWorkItem] = []
 
         func apply(edge: HomeZoomEdge, enabled: Bool,
                    onBegan: @escaping (UIViewController?) -> Void,
@@ -449,7 +452,7 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
         }
 
         func install(on window: UIWindow) {
-            if installedWindow === window, screenEdgeRecognizer != nil { return }
+            if installedWindow === window, screenEdgeRecognizer != nil || nativeMirror.isInstalled { return }
             remove()
             // The system edge-pan recogniser is the reliable primary: it is
             // the same kind of recogniser UIKit uses for edge gestures and
@@ -478,9 +481,52 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
             installedWindow = window
             screenEdgeRecognizer = screenEdge
             fallbackRecognizer = fallback
+
+            // The system may create its leading-edge zoom gesture slightly
+            // after our hosting view appears. Try now and again shortly after;
+            // once the native mirror is installed, our own recognisers are
+            // removed so the system animation owns the gesture.
+            tryInstallNativeMirror(in: window)
+            scheduleNativeMirrorAttempts(for: window)
+        }
+
+        private func scheduleNativeMirrorAttempts(for window: UIWindow) {
+            for item in nativeMirrorWorkItems { item.cancel() }
+            nativeMirrorWorkItems.removeAll()
+            for delay in [0.08, 0.22, 0.45, 0.80] {
+                var work: DispatchWorkItem?
+                work = DispatchWorkItem { [weak self, weak window] in
+                    guard let self, let window, self.installedWindow === window else { return }
+                    if let work { self.nativeMirrorWorkItems.removeAll { $0 === work } }
+                    self.tryInstallNativeMirror(in: window)
+                }
+                if let work {
+                    nativeMirrorWorkItems.append(work)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                }
+            }
+        }
+
+        private func tryInstallNativeMirror(in window: UIWindow) {
+            guard enabled, edge == .trailing, !nativeMirror.isInstalled else { return }
+            let controller = hostView?.enclosingViewController()
+            guard nativeMirror.install(in: window, presentedController: controller) else { return }
+            // Native system transition is now handling right-to-left swipes.
+            if let screenEdgeRecognizer, let installedWindow {
+                installedWindow.removeGestureRecognizer(screenEdgeRecognizer)
+            }
+            if let fallbackRecognizer, let installedWindow {
+                installedWindow.removeGestureRecognizer(fallbackRecognizer)
+            }
+            screenEdgeRecognizer = nil
+            fallbackRecognizer = nil
+            activeRecognizer = nil
         }
 
         func remove() {
+            for item in nativeMirrorWorkItems { item.cancel() }
+            nativeMirrorWorkItems.removeAll()
+            nativeMirror.remove()
             if let screenEdgeRecognizer {
                 installedWindow?.removeGestureRecognizer(screenEdgeRecognizer)
             }
