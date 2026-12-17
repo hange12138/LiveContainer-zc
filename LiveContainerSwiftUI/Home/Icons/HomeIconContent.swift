@@ -66,7 +66,6 @@ struct HomeIconContent: View {
 
     private var zoomSource: HomeZoomSource {
         HomeZoomSource(id: item.id, namespace: zoomNamespace,
-                       cornerRadius: metrics.iconCornerRadius,
-                       isZoomTarget: model.presentedScreen?.id == item.id)
+                       cornerRadius: metrics.iconCornerRadius)
     }
 }

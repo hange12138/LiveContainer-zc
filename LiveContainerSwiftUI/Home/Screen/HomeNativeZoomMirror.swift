@@ -19,6 +19,11 @@ import ObjectiveC
 final class HomeEdgeFlipState {
     static let shared = HomeEdgeFlipState()
     var isFlipped = false
+    /// The icon of the screen that was last opened in the zoom transition.
+    /// Kept until the next screen opens so the source's mirrored-world
+    /// pre-flip doesn't change mid-transition when the presentation starts
+    /// reporting itself as dismissed.
+    var zoomTargetID: String?
     /// Called once the Home Screen has drawn its unflipped layout, so the
     /// window can be un-mirrored in the very same frame.
     @ObservationIgnored var onUnflipped: (() -> Void)?

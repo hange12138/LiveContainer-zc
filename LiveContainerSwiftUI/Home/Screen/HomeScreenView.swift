@@ -64,12 +64,19 @@ struct HomeScreenView: View {
                 if !flipped { HomeEdgeFlipState.shared.homeGeometryDidUpdate() }
             }
             .onChange(of: model.presentedScreen?.id) { _, screenID in
+                // Remember which icon the screen zooms back into for as long
+                // as it takes to put the mirrored world back; the binding may
+                // clear before the dismissal animation has finished.
+                if let screenID { HomeEdgeFlipState.shared.zoomTargetID = screenID }
                 // Opening a screen over the Home Screen zooms the Home Screen
                 // out of its icon. The wallpaper, under the Home Screen, is
                 // enlarged slightly with that zoom, and comes back with it.
                 HomeWallpaperLayer.shared.setScreenZoom(progress: screenID == nil ? 0 : 1, animated: true)
             }
             .onAppear {
+                if let screenID = model.presentedScreen?.id {
+                    HomeEdgeFlipState.shared.zoomTargetID = screenID
+                }
                 HomeWallpaperLayer.shared.setScreenZoom(progress: model.presentedScreen == nil ? 0 : 1, animated: false)
             }
     }
