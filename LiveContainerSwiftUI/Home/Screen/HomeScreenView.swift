@@ -42,7 +42,7 @@ struct HomeScreenView: View {
                 HomeWallpaperLayerHost(
                     image: wallpaper.image,
                     dimmed: isDimmed,
-                    folderShown: model.isFolderShown
+                    folderShown: false
                 ) { isUp in
                     if isBackdropUp != isUp {
                         isBackdropUp = isUp

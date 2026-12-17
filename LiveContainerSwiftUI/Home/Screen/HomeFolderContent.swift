@@ -45,10 +45,21 @@ struct HomeFolderContent: View {
         let pageItems = Array(folder.items.dropFirst(page * HomeFolder.iconsPerPage).prefix(HomeFolder.iconsPerPage))
 
         ZStack(alignment: .topLeading) {
-            // The blurred backdrop behind the folder is drawn in the window,
-            // under the wallpaper (HomeWallpaperLayer), so it doesn't scale
-            // with the Home Screen view when a screen opens from the folder.
-            // This is only the clear area that takes a tap to close.
+            // The blurred picture of the desktop taken as the folder opened
+            // covers the desktop here, above it, so the desktop never has to
+            // fade or switch layers and nothing flashes as the folder closes.
+            if let backdrop = HomeWallpaperLayer.shared.folderBackdropImage {
+                Image(uiImage: backdrop)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: metrics.size.width, height: metrics.size.height)
+                    .clipped()
+                    .overlay(Color.black.opacity(HomeDesign.folderDim))
+                    .opacity(isShown ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            // Clear area that takes a tap to close.
             Color.clear
                 .contentShape(.rect)
                 .onTapGesture(perform: model.closeFolder)

@@ -68,18 +68,9 @@ struct HomeSpringboard: View {
             // slight zoom when a screen opens from inside the folder instead
             // of scaling with the Home Screen. The Home Screen itself steps
             // out of the way while the folder is open.
-            .opacity(model.isFolderShown ? 0 : 1)
-            // Cross-fade with the folder's blurred backdrop in
-            // HomeWallpaperLayer over the same short, matching span: out
-            // quickly as a folder opens, and back only in the last stretch as
-            // it closes. Complementary opacities keep the sharp wallpaper
-            // underneath from flashing through mid-fade.
-            .animation(
-                model.isFolderShown
-                    ? .easeInOut(duration: 0.16)
-                    : .easeInOut(duration: 0.16).delay(0.24),
-                value: model.isFolderShown
-            )
+            // The desktop itself stays put (no opacity animation, which
+            // flattened the whole layer and flashed); the open folder covers
+            // it with its own blurred picture, which fades in and out.
             .accessibilityHidden(model.isFolderShown)
 
             HomeFolderView(metrics: metrics, zoomNamespace: zoomNamespace)

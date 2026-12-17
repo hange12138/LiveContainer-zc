@@ -166,6 +166,10 @@ final class HomeWallpaperLayer {
         folderBlurView.image = UIImage(cgImage: output)
     }
 
+    /// The blurred picture of the Home Screen taken as the folder opens,
+    /// drawn by the folder over the desktop while it is open.
+    var folderBackdropImage: UIImage? { folderBlurView.image }
+
     func setFolderBackdrop(shown: Bool, animated: Bool) {
         guard isFolderBackdropShown != shown else { return }
         isFolderBackdropShown = shown
@@ -179,11 +183,10 @@ final class HomeWallpaperLayer {
             folderDimmingView.alpha = dimAlpha
             return
         }
-        // Match the Home Screen's own fade (HomeSpringboard) so the blurred
-        // backdrop and the sharp desktop cross-fade complementarily: in over
-        // the first 0.16s as a folder opens, out only at the end of closing.
-        let delay: TimeInterval = shown ? 0 : 0.24
-        UIView.animate(withDuration: 0.16, delay: delay, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
+        let duration: TimeInterval = shown ? 0.36 : 0.30
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.9,
+                       initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.folderBlurView.alpha = blurAlpha
             self.folderDimmingView.alpha = dimAlpha
         }
