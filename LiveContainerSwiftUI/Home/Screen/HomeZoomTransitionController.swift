@@ -458,10 +458,11 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
                 onBegan(hostView?.enclosingViewController())
                 onChanged(gesture.translation(in: gesture.view))
             case .changed:
-                let translation = gesture.translation(in: gesture.view)
-                guard translation.x * edge.dragSign > 0,
-                      abs(translation.x) >= abs(translation.y) * 0.6 else { return }
-                onChanged(translation)
+                // Once the edge swipe has begun, follow the finger on both
+                // axes without re-checking direction: sliding up or down
+                // while held must keep moving the shrunk screen, as the
+                // system's leading-edge dismissal does.
+                onChanged(gesture.translation(in: gesture.view))
             case .ended:
                 onEnded(gesture.translation(in: gesture.view),
                         gesture.velocity(in: gesture.view).x)
