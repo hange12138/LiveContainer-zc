@@ -63,7 +63,7 @@ final class HomeZoomTransitionController {
     /// it sprang back open.
     var onFinish: ((Bool) -> Void)?
 
-    private enum Phase {
+    private enum Phase: Equatable {
         case idle
         case interactive
         case settling(dismiss: Bool)
@@ -547,7 +547,7 @@ private final class EdgeStartPanGestureRecognizer: UIPanGestureRecognizer {
     private(set) var startedNearEdge = false
     private let edgeReach: CGFloat = 34
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = touches.first, let view = view {
             let point = touch.location(in: view)
             let distance: CGFloat
