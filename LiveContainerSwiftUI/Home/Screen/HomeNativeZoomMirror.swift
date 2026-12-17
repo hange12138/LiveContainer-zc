@@ -3,6 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
+import SwiftUI
 import UIKit
 import ObjectiveC
 
@@ -248,7 +249,6 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         }
     }
 
-    @MainActor
     final class Coordinator {
         weak var hostView: HostView?
         var enabled = false
