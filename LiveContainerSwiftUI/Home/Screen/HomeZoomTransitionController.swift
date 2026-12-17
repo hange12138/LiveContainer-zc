@@ -214,6 +214,10 @@ final class HomeZoomTransitionController {
         CATransaction.setDisableActions(true)
         container.frame = frame
         container.layer.cornerRadius = radius
+        // Let a little of the Home Screen's icon show through as the screen
+        // is pulled away, so the return reads as turning back into the icon
+        // instead of waiting until the very end.
+        container.alpha = 1 - 0.12 * p
         snapshotContent?.frame = CGRect(origin: .zero, size: frame.size)
         CATransaction.commit()
 
@@ -246,12 +250,25 @@ final class HomeZoomTransitionController {
         let duration = dismiss ? settleDuration : 0.34
         let damping: CGFloat = dismiss ? 0.84 : 0.88
 
+        if dismiss {
+            // The screen turns back into the icon during the return: the
+            // snapshot crossfades out while it springs toward the icon, so
+            // the real icon on the Home Screen is restored part-way through
+            // instead of popping in only after the snapshot arrives.
+            UIView.animate(withDuration: duration * 0.72, delay: 0,
+                           options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction]) {
+                container.alpha = 0
+            }
+        }
         UIView.animate(withDuration: duration, delay: 0,
                        usingSpringWithDamping: damping,
                        initialSpringVelocity: normalizedVelocity,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             container.frame = finalFrame
             container.layer.cornerRadius = finalRadius
+            if !dismiss {
+                container.alpha = 1
+            }
             if let content = self.snapshotContent {
                 content.frame = CGRect(origin: .zero, size: finalFrame.size)
             }
@@ -412,7 +429,9 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
         private var onEnded: (CGPoint, CGFloat) -> Void = { _, _ in }
         private var onCancelled: () -> Void = {}
         private weak var installedWindow: UIWindow?
-        private var recognizer: EdgeStartPanGestureRecognizer?
+        private var screenEdgeRecognizer: UIScreenEdgePanGestureRecognizer?
+        private var fallbackRecognizer: EdgeStartPanGestureRecognizer?
+        private weak var activeRecognizer: UIGestureRecognizer?
 
         func apply(edge: HomeZoomEdge, enabled: Bool,
                    onBegan: @escaping (UIViewController?) -> Void,
@@ -425,48 +444,79 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
             self.onChanged = onChanged
             self.onEnded = onEnded
             self.onCancelled = onCancelled
-            recognizer?.edge = edge
+            fallbackRecognizer?.edge = edge
+            screenEdgeRecognizer?.edges = edge == .trailing ? .right : .left
         }
 
         func install(on window: UIWindow) {
-            if installedWindow === window, recognizer != nil { return }
+            if installedWindow === window, screenEdgeRecognizer != nil { return }
             remove()
-            let gesture = EdgeStartPanGestureRecognizer(target: self, action: #selector(handle(_:)))
-            gesture.delegate = self
-            gesture.cancelsTouchesInView = false
-            gesture.delaysTouchesBegan = false
-            gesture.maximumNumberOfTouches = 1
-            gesture.minimumNumberOfTouches = 1
-            gesture.edge = edge
-            window.addGestureRecognizer(gesture)
+            // The system edge-pan recogniser is the reliable primary: it is
+            // the same kind of recogniser UIKit uses for edge gestures and
+            // fires as soon as a pan starts at the screen edge. The window
+            // pan adds a slightly wider strip for touches just inside the
+            // edge; whichever begins first owns the interaction.
+            let screenEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            screenEdge.edges = edge == .trailing ? .right : .left
+            screenEdge.delegate = self
+            screenEdge.cancelsTouchesInView = false
+            screenEdge.delaysTouchesBegan = false
+            screenEdge.maximumNumberOfTouches = 1
+            screenEdge.minimumNumberOfTouches = 1
+            window.addGestureRecognizer(screenEdge)
+
+            let fallback = EdgeStartPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            fallback.delegate = self
+            fallback.cancelsTouchesInView = false
+            fallback.delaysTouchesBegan = false
+            fallback.maximumNumberOfTouches = 1
+            fallback.minimumNumberOfTouches = 1
+            fallback.edge = edge
+            fallback.edgeReach = 56
+            window.addGestureRecognizer(fallback)
+
             installedWindow = window
-            recognizer = gesture
+            screenEdgeRecognizer = screenEdge
+            fallbackRecognizer = fallback
         }
 
         func remove() {
-            if let recognizer {
-                installedWindow?.removeGestureRecognizer(recognizer)
+            if let screenEdgeRecognizer {
+                installedWindow?.removeGestureRecognizer(screenEdgeRecognizer)
             }
-            recognizer = nil
+            if let fallbackRecognizer {
+                installedWindow?.removeGestureRecognizer(fallbackRecognizer)
+            }
+            screenEdgeRecognizer = nil
+            fallbackRecognizer = nil
             installedWindow = nil
+            activeRecognizer = nil
         }
 
-        @objc private func handle(_ gesture: EdgeStartPanGestureRecognizer) {
-            guard enabled else { return }
-            switch gesture.state {
+        @objc private func handle(_ gesture: UIGestureRecognizer) {
+            guard enabled, let pan = gesture as? UIPanGestureRecognizer else { return }
+            switch pan.state {
             case .began:
-                onBegan(hostView?.enclosingViewController())
-                onChanged(gesture.translation(in: gesture.view))
+                if activeRecognizer == nil {
+                    activeRecognizer = gesture
+                    onBegan(hostView?.enclosingViewController())
+                    onChanged(pan.translation(in: pan.view))
+                }
             case .changed:
+                guard activeRecognizer === gesture else { return }
                 // Once the edge swipe has begun, follow the finger on both
                 // axes without re-checking direction: sliding up or down
                 // while held must keep moving the shrunk screen, as the
                 // system's leading-edge dismissal does.
-                onChanged(gesture.translation(in: gesture.view))
+                onChanged(pan.translation(in: pan.view))
             case .ended:
-                onEnded(gesture.translation(in: gesture.view),
-                        gesture.velocity(in: gesture.view).x)
+                guard activeRecognizer === gesture else { return }
+                activeRecognizer = nil
+                onEnded(pan.translation(in: pan.view),
+                        pan.velocity(in: pan.view).x)
             case .cancelled, .failed:
+                guard activeRecognizer === gesture else { return }
+                activeRecognizer = nil
                 onCancelled()
             default:
                 break
@@ -474,13 +524,20 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard enabled, let gesture = gestureRecognizer as? EdgeStartPanGestureRecognizer else {
+            guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let translation = pan.translation(in: pan.view)
+            let velocity = pan.velocity(in: pan.view)
+
+            if gestureRecognizer is UIScreenEdgePanGestureRecognizer {
+                // UIKit has already checked the touch started at the edge.
+                // Let it begin unless it is clearly moving the wrong way.
+                return translation.x * edge.dragSign >= -1 || velocity.x * edge.dragSign >= -1
+            }
+            guard let gesture = gestureRecognizer as? EdgeStartPanGestureRecognizer else {
                 return false
             }
             guard gesture.startedNearEdge else { return false }
-            let translation = gesture.translation(in: gesture.view)
-            let velocity = gesture.velocity(in: gesture.view)
-            let horizontal = abs(translation.x) >= abs(translation.y)
+            let horizontal = abs(translation.x) >= abs(translation.y) * 0.8
             let awayFromEdge: Bool
             switch edge {
             case .leading:
@@ -488,7 +545,7 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
             case .trailing:
                 awayFromEdge = translation.x < 0 || velocity.x < 0
             }
-            return horizontal && awayFromEdge && velocity.x * edge.dragSign < abs(velocity.y) * 2
+            return horizontal && awayFromEdge && velocity.x * edge.dragSign < abs(velocity.y) * 3
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -504,7 +561,7 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
 private final class EdgeStartPanGestureRecognizer: UIPanGestureRecognizer {
     var edge: HomeZoomEdge = .trailing
     private(set) var startedNearEdge = false
-    private let edgeReach: CGFloat = 34
+    var edgeReach: CGFloat = 34
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = touches.first, let view = view {
