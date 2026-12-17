@@ -73,30 +73,39 @@ final class HomeWallpaperLayer {
     /// Puts the wallpaper at the bottom of `window`, under its root view.
     @discardableResult
     func show(on window: UIWindow, image: UIImage?) -> Bool {
-        if container.superview !== window {
+        let isNewWindow = container.superview !== window || self.window !== window
+        if isNewWindow {
+            // Stop any animation left from a previous screen before laying
+            // the layer out again.
+            container.layer.removeAllAnimations()
+            container.transform = .identity
+            container.frame = window.bounds
             window.insertSubview(container, at: 0)
-        }
-        if self.window !== window {
             self.window = window
+            layoutContents()
+        } else if container.bounds.size != window.bounds.size, screenZoom == 0 {
+            container.frame = window.bounds
+            layoutContents()
         }
         self.image = image
-        if container.frame != window.bounds {
-            container.frame = window.bounds
-        }
-        layoutContents()
         if imageView.image !== image {
             imageView.image = image
         }
         imageView.alpha = 1
         // Alphas are only forced here when the layer first arrives; later
         // updates animate them through setDimmed / setFolderBackdrop.
-        if container.alpha == 0 {
+        if isNewWindow || container.alpha == 0 {
             container.alpha = 1
             dimmingView.alpha = isDimmed ? HomeDesign.wallpaperDimming : 0
             folderBlurView.alpha = isFolderBackdropShown ? 1 : 0
             folderDimmingView.alpha = isFolderBackdropShown ? HomeDesign.folderDim : 0
         }
-        applyScreenZoom()
+        // Never write the transform on ordinary SwiftUI updates: doing so
+        // would replace the in-flight animation and make the wallpaper snap.
+        // It is only seeded here when the layer first arrives.
+        if isNewWindow {
+            applyScreenZoom()
+        }
         return true
     }
 
@@ -181,7 +190,7 @@ final class HomeWallpaperLayer {
             applyScreenZoom()
             return
         }
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.86,
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.92,
                        initialSpringVelocity: 0,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.applyScreenZoom()

@@ -31,13 +31,19 @@ struct HomeWidgetResizeHandle: View {
 
     var body: some View {
         let metrics = HomeWidgetHandleMetrics(cornerRadius: cornerRadius, displayScale: displayScale)
+        // Keep the handle's touch target hugging its corner. A fixed 15pt
+        // outset makes the target nearly half of a small folder icon and
+        // steals drags aimed at the folder itself, leaving it stuck.
+        let shortestSide = min(size.width, size.height)
+        let hitOutset = min(HomeWidgetDesign.resizeHandleHitOutset,
+                            max(shortestSide * 0.09, 4.0))
 
         HomeWidgetHandleGlassHost(metrics: metrics, isHighlighted: isTouched, isDark: system?.isDark ?? true)
             .frame(width: metrics.side, height: metrics.side)
             .scaleEffect(isTouched ? HomeWidgetDesign.resizeHandlePressedScale : 1)
             .animation(isTouched ? HomeWidgetDesign.resizeHandlePress : HomeWidgetDesign.resizeHandleRelease, value: isTouched)
             // The square around the corner, reaching past it on every side.
-            .contentShape(Rectangle().inset(by: metrics.edge - HomeWidgetDesign.resizeHandleHitOutset))
+            .contentShape(Rectangle().inset(by: metrics.edge - hitOutset))
             .gesture(drag)
             .position(metrics.center(in: size))
             .frame(width: size.width, height: size.height, alignment: .topLeading)

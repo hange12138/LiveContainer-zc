@@ -53,12 +53,11 @@ struct HomePresentedScreenView: View {
                     .onGeometryChange(for: CGSize.self, of: { $0.size }, action: sizeChanged)
             }
         }
-        // Opaque, in the appearance the chosen theme resolves to: a screen
-        // sliding back over the Home Screen is translucent otherwise, and
-        // the dark Home Screen underneath makes it look like it turned dark
-        // on the way. The Home window itself keeps its dark override across
-        // the zoom transition, so this presented controller carries the
-        // theme explicitly instead of relying on the window flipping.
+        // Opaque, in the appearance the chosen theme resolves to, filling the
+        // whole screen including status bar and home-indicator safe areas.
+        // The trailing-edge swipe transforms the hosting controller's own
+        // view in UIKit (PresentedCollapseLayer) rather than clipping here in
+        // SwiftUI, so this background is never cut short at the safe areas.
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .preferredColorScheme(systemAppearance.isDark ? .dark : .light)
         .environment(\.presentedScreenSize, size)
@@ -73,18 +72,20 @@ struct HomePresentedScreenView: View {
             }
             .ignoresSafeArea()
         }
-        // Trailing-edge swipe: a UIKit screen-edge recogniser is installed on
-        // the window so it never competes with the system's leading-edge back /
-        // zoom-dismiss gesture. The screen itself follows the finger, shrinking
-        // and travelling toward its icon with rounded corners, the same path
-        // the icon's zoom takes: from the whole screen down into the icon.
-        // Letting go past the threshold finishes into the icon and closes,
-        // otherwise it springs back to fill the screen.
-        .clipShape(
-            RoundedRectangle(cornerRadius: transform.cornerRadius, style: .continuous)
-        )
-        .scaleEffect(x: transform.scaleX, y: transform.scaleY, anchor: .center)
-        .offset(x: transform.offset.x, y: transform.offset.y)
+        // UIKit side of the trailing-edge swipe: scale, move and round the
+        // whole hosting view in Core Animation, the same shape and path the
+        // system's leading-edge zoom collapse takes.
+        .background {
+            PresentedCollapseLayer(
+                scaleX: transform.scaleX,
+                scaleY: transform.scaleY,
+                offset: transform.offset,
+                cornerRadius: transform.cornerRadius,
+                interactive: rightEdgeProgress > 0 && rightEdgeProgress < 1,
+                backgroundColor: .systemBackground
+            )
+            .allowsHitTesting(false)
+        }
         .background {
             RightEdgePanInstaller(
                 enabled: supportsRightEdgeClose,
@@ -119,8 +120,7 @@ struct HomePresentedScreenView: View {
         if measuredSize.width > 0, measuredSize.height > 0 {
             return measuredSize
         }
-        let bounds = UIScreen.main.bounds
-        return bounds.size
+        return UIScreen.main.bounds.size
     }
 
     /// The share of the screen's width a full trailing-edge swipe travels.
@@ -149,8 +149,6 @@ struct HomePresentedScreenView: View {
             x: (icon.midX - screenCenter.x) * p,
             y: (icon.midY - screenCenter.y) * p
         )
-        // The corner radius is applied before the non-uniform scale, so
-        // divide it out to land on the icon's rounded corner on screen.
         let targetRadius = min(icon.width, icon.height) * HomeDesign.iconCornerFraction
         let averageScale = max((scaleX + scaleY) / 2, 0.001)
         let cornerRadius = min(targetRadius * p / averageScale, min(width, height) / 2)
@@ -177,9 +175,6 @@ struct HomePresentedScreenView: View {
         withTransaction(transaction) {
             rightEdgeProgress = progress
         }
-        // The wallpaper is under the Home Screen rather than in it, so it
-        // doesn't get the system zoom; follow the swipe with its own slight
-        // zoom, returning from enlarged toward rest as the screen collapses.
         HomeWallpaperLayer.shared.setScreenZoom(progress: 1 - progress, animated: false)
     }
 
@@ -188,12 +183,10 @@ struct HomePresentedScreenView: View {
         withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
             rightEdgeProgress = 1
         }
-        HomeWallpaperLayer.shared.setScreenZoom(progress: 0, animated: true, duration: 0.30)
+        HomeWallpaperLayer.shared.setScreenZoom(progress: 0, animated: true, duration: 0.34)
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.29))
+            try? await Task.sleep(for: .seconds(0.28))
             guard isRightEdgeDismissing else { return }
-            // The screen already sits exactly on its icon, so hand it over
-            // without playing a second dismissal animation behind it.
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -207,7 +200,7 @@ struct HomePresentedScreenView: View {
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             rightEdgeProgress = 0
         }
-        HomeWallpaperLayer.shared.setScreenZoom(progress: 1, animated: true, duration: 0.34)
+        HomeWallpaperLayer.shared.setScreenZoom(progress: 1, animated: true, duration: 0.36)
     }
 
     private func sizeChanged(_ newSize: CGSize) {
@@ -225,9 +218,136 @@ struct HomePresentedScreenView: View {
     }
 }
 
-/// Installs a right-edge `UIScreenEdgePanGestureRecognizer` on the window so
-/// the trailing-edge swipe is recognised at the system edge without taking
-/// touches from SwiftUI content or interfering with the left-edge gesture.
+/// Drives the presented hosting view's own Core Animation transform and
+/// corner radius for the trailing-edge collapse. Applying it to the hosting
+/// view (rather than a SwiftUI clipShape) keeps the full-screen background
+/// intact to every edge and avoids clipping away the safe area strips.
+private struct PresentedCollapseLayer: UIViewRepresentable {
+    let scaleX: CGFloat
+    let scaleY: CGFloat
+    let offset: CGPoint
+    let cornerRadius: CGFloat
+    /// A finger is driving it: apply with no implicit animation.
+    let interactive: Bool
+    /// Solid fill for the hosting view itself, so the screen never shows a
+    /// gap at the status bar or home indicator while it collapses and rounds.
+    let backgroundColor: UIColor
+
+    func makeUIView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: BridgeView, context: Context) {
+        view.apply(scaleX: scaleX, scaleY: scaleY, offset: offset,
+                   cornerRadius: cornerRadius, interactive: interactive,
+                   backgroundColor: backgroundColor)
+    }
+
+    static func dismantleUIView(_ view: BridgeView, coordinator: ()) {
+        view.resetTarget()
+    }
+
+    final class BridgeView: UIView {
+        private weak var target: UIView?
+        private var appliedScaleX: CGFloat = 1
+        private var appliedScaleY: CGFloat = 1
+        private var appliedOffset: CGPoint = .zero
+        private var appliedRadius: CGFloat = 0
+        private var hasApplied = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else {
+                resetTarget()
+                return
+            }
+            applyCurrent(animated: false)
+        }
+
+        private var appliedBackground: UIColor = .clear
+
+        func apply(scaleX: CGFloat, scaleY: CGFloat, offset: CGPoint,
+                   cornerRadius: CGFloat, interactive: Bool,
+                   backgroundColor: UIColor) {
+            store(scaleX: scaleX, scaleY: scaleY, offset: offset, cornerRadius: cornerRadius)
+            appliedBackground = backgroundColor
+            guard window != nil else { return }
+            // Interactive finger tracking is immediate; settling back or
+            // finishing into the icon uses the same kind of spring the
+            // system's zoom dismissal uses.
+            applyCurrent(animated: !interactive)
+        }
+
+        private func store(scaleX: CGFloat, scaleY: CGFloat, offset: CGPoint, cornerRadius: CGFloat) {
+            appliedScaleX = scaleX
+            appliedScaleY = scaleY
+            appliedOffset = offset
+            appliedRadius = cornerRadius
+        }
+
+        private func resolveTarget() -> UIView? {
+            if let target, target.window != nil {
+                return target
+            }
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let controller = current as? UIViewController, let view = controller.view {
+                    target = view
+                    return view
+                }
+                responder = current.next
+            }
+            return nil
+        }
+
+        private func applyCurrent(animated: Bool) {
+            guard let target = resolveTarget() else { return }
+            let transform = CGAffineTransform(
+                a: appliedScaleX, b: 0,
+                c: 0, d: appliedScaleY,
+                tx: appliedOffset.x, ty: appliedOffset.y
+            )
+            let masks = appliedRadius > 0.01 || abs(appliedScaleX - 1) > 0.0005 || abs(appliedScaleY - 1) > 0.0005
+            let changes = {
+                target.backgroundColor = self.appliedBackground
+                target.transform = transform
+                target.layer.cornerRadius = self.appliedRadius
+                target.layer.cornerCurve = .continuous
+                target.layer.masksToBounds = masks
+            }
+            if !animated || !hasApplied {
+                UIView.performWithoutAnimation(changes)
+            } else {
+                UIView.animate(withDuration: 0.34, delay: 0,
+                               usingSpringWithDamping: 0.86, initialSpringVelocity: 0,
+                               options: [.beginFromCurrentState, .allowUserInteraction],
+                               animations: changes)
+            }
+            hasApplied = true
+        }
+
+        func resetTarget() {
+            if let target {
+                UIView.performWithoutAnimation {
+                    target.transform = .identity
+                    target.layer.cornerRadius = 0
+                    target.layer.masksToBounds = false
+                    target.backgroundColor = .clear
+                }
+            }
+            target = nil
+            hasApplied = false
+        }
+    }
+}
+
+/// Watches for a swipe that starts at the right edge of the window. A plain
+/// pan recogniser on the window, which records where the touch began, catches
+/// the swipe even when a screen's scroll view or buttons are under the finger,
+/// while never interfering with the system's leading-edge zoom gesture.
 private struct RightEdgePanInstaller: UIViewRepresentable {
     let enabled: Bool
     let onChanged: (CGPoint) -> Void
@@ -236,7 +356,7 @@ private struct RightEdgePanInstaller: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> UIView {
+    func makeUIView(context: Context) -> HostView {
         let view = HostView()
         view.coordinator = context.coordinator
         context.coordinator.apply(enabled: enabled, onChanged: onChanged,
@@ -244,13 +364,13 @@ private struct RightEdgePanInstaller: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) {
+    func updateUIView(_ view: HostView, context: Context) {
         context.coordinator.apply(enabled: enabled, onChanged: onChanged,
                                   onEnded: onEnded, onCancelled: onCancelled)
-        (view as? HostView)?.attachIfNeeded()
+        view.attachIfNeeded()
     }
 
-    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: HostView, coordinator: Coordinator) {
         coordinator.remove()
     }
 
@@ -276,7 +396,7 @@ private struct RightEdgePanInstaller: UIViewRepresentable {
         private var onEnded: (CGPoint, CGFloat) -> Void = { _, _ in }
         private var onCancelled: () -> Void = {}
         private weak var installedWindow: UIWindow?
-        private var recognizer: UIScreenEdgePanGestureRecognizer?
+        private var recognizer: EdgeStartPanGestureRecognizer?
 
         func apply(enabled: Bool, onChanged: @escaping (CGPoint) -> Void,
                    onEnded: @escaping (CGPoint, CGFloat) -> Void,
@@ -290,12 +410,12 @@ private struct RightEdgePanInstaller: UIViewRepresentable {
         func install(on window: UIWindow) {
             if installedWindow === window, recognizer != nil { return }
             remove()
-            let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
-            gesture.edges = .right
+            let gesture = EdgeStartPanGestureRecognizer(target: self, action: #selector(handle(_:)))
             gesture.delegate = self
             gesture.cancelsTouchesInView = false
             gesture.delaysTouchesBegan = false
             gesture.maximumNumberOfTouches = 1
+            gesture.minimumNumberOfTouches = 1
             window.addGestureRecognizer(gesture)
             installedWindow = window
             recognizer = gesture
@@ -309,7 +429,7 @@ private struct RightEdgePanInstaller: UIViewRepresentable {
             installedWindow = nil
         }
 
-        @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        @objc private func handle(_ gesture: EdgeStartPanGestureRecognizer) {
             guard enabled else { return }
             switch gesture.state {
             case .began:
@@ -329,18 +449,39 @@ private struct RightEdgePanInstaller: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard enabled else { return false }
-            if let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view {
-                let velocity = pan.velocity(in: view)
-                if abs(velocity.x) < 1 && abs(velocity.y) < 1 { return true }
-                return abs(velocity.x) > abs(velocity.y) && velocity.x < 0
+            guard enabled, let gesture = gestureRecognizer as? EdgeStartPanGestureRecognizer else {
+                return false
             }
-            return true
+            guard gesture.startedNearTrailingEdge else { return false }
+            let translation = gesture.translation(in: gesture.view)
+            let velocity = gesture.velocity(in: gesture.view)
+            let horizontal = abs(translation.x) >= abs(translation.y)
+            let leftward = translation.x < 0 || velocity.x < 0
+            return horizontal && leftward && velocity.x < abs(velocity.y) * 2
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             true
         }
+    }
+}
+
+/// A pan recogniser that remembers whether the finger first touched the
+/// screen within the trailing edge region.
+private final class EdgeStartPanGestureRecognizer: UIPanGestureRecognizer {
+    private(set) var startedNearTrailingEdge = false
+    /// How far in from the trailing edge a swipe may begin.
+    private let edgeReach: CGFloat = 34
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first, let view = view {
+            let point = touch.location(in: view)
+            let margin = view.bounds.width - point.x
+            startedNearTrailingEdge = margin >= -8 && margin <= edgeReach
+        } else {
+            startedNearTrailingEdge = false
+        }
+        super.touchesBegan(touches, with: event)
     }
 }

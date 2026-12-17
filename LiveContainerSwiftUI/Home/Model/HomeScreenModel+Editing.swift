@@ -59,10 +59,22 @@ extension HomeScreenModel {
         isMenuDragging = false
         if drag != nil {
             commitDrop()
-        } else {
-            isDropping = false
-            isDroppingIntoFolder = false
         }
+        // Never leave a stale drag behind: a lingering drag keeps the page's
+        // scroll disabled and can keep the folder's lifted state alive after
+        // editing was meant to end.
+        drag = nil
+        isDropping = false
+        isDroppingIntoFolder = false
+        pendingTarget = nil
+        pendingMerge = nil
+        blockedMerge = nil
+        reflowTask?.cancel()
+        reflowTask = nil
+        mergeTask?.cancel()
+        mergeTask = nil
+        folderLeaveTask?.cancel()
+        folderLeaveTask = nil
         if let resize = widgetResize {
             widgetResizeEnded(resize.item)
         }
