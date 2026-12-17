@@ -42,8 +42,13 @@ struct HomeWidgetResizeHandle: View {
             .frame(width: metrics.side, height: metrics.side)
             .scaleEffect(isTouched ? HomeWidgetDesign.resizeHandlePressedScale : 1)
             .animation(isTouched ? HomeWidgetDesign.resizeHandlePress : HomeWidgetDesign.resizeHandleRelease, value: isTouched)
-            // The square around the corner, reaching past it on every side.
-            .contentShape(Rectangle().inset(by: metrics.edge - hitOutset))
+            // A small folder's / icon's handle gets only a small corner
+            // target; a wide one keeps the full square around the corner.
+            // The old expanded target covered a large part of a 68pt folder
+            // and stole the first drag aimed at the folder itself.
+            .contentShape(HomeWidgetHandleHitShape(metrics: metrics,
+                                                   isCompact: shortestSide <= 100,
+                                                   hitOutset: hitOutset))
             .gesture(drag)
             .position(metrics.center(in: size))
             .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -107,6 +112,26 @@ struct HomeWidgetHandleMetrics {
 
     static func center(in size: CGSize, cornerRadius: Double) -> CGPoint {
         CGPoint(x: size.width - cornerRadius / 2, y: size.height - cornerRadius / 2)
+    }
+}
+
+/// Touch target of the resize handle. On small icons/folders only the very
+/// corner answers the resize gesture, leaving the rest of the icon free for
+/// dragging the folder.
+private struct HomeWidgetHandleHitShape: Shape {
+    let metrics: HomeWidgetHandleMetrics
+    let isCompact: Bool
+    let hitOutset: Double
+
+    func path(in rect: CGRect) -> Path {
+        if isCompact {
+            let side = min(rect.width, rect.height)
+            let cornerSide = min(20.0, side)
+            let corner = CGRect(x: rect.maxX - cornerSide, y: rect.maxY - cornerSide,
+                                width: cornerSide, height: cornerSide)
+            return Path(corner)
+        }
+        return Path(rect.insetBy(dx: metrics.edge - hitOutset, dy: metrics.edge - hitOutset))
     }
 }
 

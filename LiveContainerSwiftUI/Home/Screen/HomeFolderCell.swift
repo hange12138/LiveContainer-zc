@@ -121,12 +121,23 @@ struct HomeFolderCell: View {
             .opacity(isOpenFolder ? 0 : 1)
             .contentShape(shape)
             .contentShape(.contextMenuPreview, shape)
-            // In edit mode the folder's own drag gesture moves it. UIKit's
-            // long-press context menu and drag session stay off then, as they
-            // fought the first drag and could hold the folder in a stuck
-            // drag; they stay on while a drag that began in the menu is
-            // still running.
-            .modifier(HomeFolderContextMenu(item: item, enabled: !model.isEditing || model.isMenuDragging))
+            // Attach the menu and drag interactions unconditionally so the
+            // view tree doesn't change when edit mode starts. A conditional
+            // wrapper rebuilt the folder's glass on entering edit mode and
+            // made its edges flash. Menu items are empty while editing.
+            .contextMenu {
+                if !model.isEditing || model.isMenuDragging {
+                    HomeIconMenu(item: item, app: nil)
+                }
+            }
+            // A folder can be carried straight out of its long-press menu, as
+            // an app icon can; the Home Screen's drop delegate drives the
+            // lifted folder copy.
+            .onDrag {
+                model.menuDragProvider(for: item)
+            } preview: {
+                Color.clear.frame(width: 1, height: 1)
+            }
             .highPriorityGesture(editDrag, including: model.isEditing ? .all : .subviews)
             .onChange(of: isHeld) { wasHeld, isHeld in
                 if wasHeld && !isHeld {
@@ -448,34 +459,5 @@ struct HomeFolderCell: View {
 
     private func requestRemoval() {
         model.requestRemoval(of: item)
-    }
-}
-
-
-/// The folder icon's long-press menu and its drag out of that menu, switched
-/// off while edit mode's own drag is active.
-private struct HomeFolderContextMenu: ViewModifier {
-    let item: HomeItem
-    let enabled: Bool
-
-    @Environment(HomeScreenModel.self) private var model
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content
-                .contextMenu {
-                    HomeIconMenu(item: item, app: nil)
-                }
-                // A folder can be carried straight out of its long-press menu,
-                // as an app icon can; the Home Screen's drop delegate drives
-                // the lifted folder copy.
-                .onDrag {
-                    model.menuDragProvider(for: item)
-                } preview: {
-                    Color.clear.frame(width: 1, height: 1)
-                }
-        } else {
-            content
-        }
     }
 }

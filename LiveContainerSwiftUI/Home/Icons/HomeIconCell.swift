@@ -117,16 +117,22 @@ struct HomeIconCell: View {
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
         .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
-        // In edit mode the icon's own drag gesture moves it; the long-press
-        // menu and UIKit drag session stay off so they can't take the first
-        // drag or leave a drag half-finished. They remain available during a
-        // drag begun from the menu.
-        .modifier(HomeIconContextMenu(item: item, app: app, isRecent: isRecent,
-                                     enabled: !model.isEditing || model.isMenuDragging))
+        // Keep the same views attached in and out of edit mode. Switching
+        // between `content.contextMenu { ... }` and plain `content` made
+        // SwiftUI rebuild the whole icon when edit mode began, which recreated
+        // the folder glass and flashed its edges. The menu items simply go
+        // empty during edit mode; the icon's drag gesture still wins the
+        // first move.
+        .contextMenu {
+            if !model.isEditing || model.isMenuDragging {
+                HomeIconMenu(item: item, app: app, isRecent: isRecent)
+            }
+        }
         // Lets the icon be dragged out of its menu, which starts edit mode.
         // UIKit draws nothing under the finger: the Home Screen's own lifted
-        // icon follows it, through HomeIconDropDelegate.
-        .modifier(HomeIconMenuDrag(isEnabled: !isRecent && (!model.isEditing || model.isMenuDragging), provider: menuDragItem))
+        // icon follows it, through HomeIconDropDelegate. Whether a recent app
+        // has this is fixed; edit mode no longer swaps the modifier out.
+        .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
         .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
@@ -385,25 +391,5 @@ struct HomeIconUpdateProgress: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
-    }
-}
-
-
-/// The icon's long-press menu, switched off while edit mode's own drag is
-/// active so UIKit's menu doesn't compete for the first drag.
-private struct HomeIconContextMenu: ViewModifier {
-    let item: HomeItem
-    let app: LCAppModel?
-    let isRecent: Bool
-    let enabled: Bool
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.contextMenu {
-                HomeIconMenu(item: item, app: app, isRecent: isRecent)
-            }
-        } else {
-            content
-        }
     }
 }

@@ -265,13 +265,25 @@ final class HomeScreenModel {
         var placements: [HomePlacement] = []
         placements.reserveCapacity(HomePageGrid.maximumPlaces * max(pages?.count ?? 1, 1))
         let wanted = pages ?? 0...(shown.pages.count - 1)
+        var emittedDragged = false
         for page in wanted where shown.pages.indices.contains(page) {
             let items = shown.pages[page]
-            for (index, item) in items.enumerated() where item != drag?.item && !item.isBlank {
-                placements.append(HomePlacement(item: item, slot: .page(page, index: index), isLifted: isJoined(item)))
+            for (index, item) in items.enumerated() where !item.isBlank {
+                if let drag, item == drag.item {
+                    // Keep the dragged icon's placement in its original spot
+                    // in the ForEach instead of removing and appending it.
+                    // Reordering the array mid-gesture made SwiftUI rebuild
+                    // the cell on the first drag, dropping the drag; small
+                    // folders hit it every time.
+                    let slot = drag.target.page != nil ? drag.target : drag.origin
+                    placements.append(HomePlacement(item: item, slot: slot, isLifted: true))
+                    emittedDragged = true
+                } else {
+                    placements.append(HomePlacement(item: item, slot: .page(page, index: index), isLifted: isJoined(item)))
+                }
             }
         }
-        if let drag, drag.origin.page != nil {
+        if let drag, drag.origin.page != nil, !emittedDragged {
             let slot = drag.target.page != nil ? drag.target : drag.origin
             placements.append(HomePlacement(item: drag.item, slot: slot, isLifted: true))
         }
@@ -283,10 +295,17 @@ final class HomeScreenModel {
     func folderPlacements(_ id: String) -> [HomePlacement] {
         let items = displayedLayout.folders[id]?.items ?? []
         var placements: [HomePlacement] = []
-        for (index, item) in items.enumerated() where item != drag?.item {
-            placements.append(HomePlacement(item: item, slot: .folder(id, index: index), isLifted: isJoined(item)))
+        var emittedDragged = false
+        for (index, item) in items.enumerated() {
+            if let drag, item == drag.item {
+                let slot = drag.target.folder == id ? drag.target : drag.origin
+                placements.append(HomePlacement(item: item, slot: slot, isLifted: true))
+                emittedDragged = true
+            } else {
+                placements.append(HomePlacement(item: item, slot: .folder(id, index: index), isLifted: isJoined(item)))
+            }
         }
-        if let drag, drag.origin.folder == id {
+        if let drag, drag.origin.folder == id, !emittedDragged {
             let slot = drag.target.folder == id ? drag.target : drag.origin
             placements.append(HomePlacement(item: drag.item, slot: slot, isLifted: true))
         }
@@ -307,10 +326,17 @@ final class HomeScreenModel {
     var dockPlacements: [HomePlacement] {
         let shown = displayedLayout
         var placements: [HomePlacement] = []
-        for (index, item) in shown.dock.enumerated() where item != drag?.item {
-            placements.append(HomePlacement(item: item, slot: .dock(index), isLifted: isJoined(item)))
+        var emittedDragged = false
+        for (index, item) in shown.dock.enumerated() {
+            if let drag, item == drag.item {
+                let slot = drag.target.isInDock ? drag.target : drag.origin
+                placements.append(HomePlacement(item: item, slot: slot, isLifted: true))
+                emittedDragged = true
+            } else {
+                placements.append(HomePlacement(item: item, slot: .dock(index), isLifted: isJoined(item)))
+            }
         }
-        if let drag, drag.origin.isInDock {
+        if let drag, drag.origin.isInDock, !emittedDragged {
             let slot = drag.target.isInDock ? drag.target : drag.origin
             placements.append(HomePlacement(item: drag.item, slot: slot, isLifted: true))
         }
