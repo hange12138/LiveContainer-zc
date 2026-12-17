@@ -21,6 +21,10 @@ final class HomeWallpaperLayer {
     static let shared = HomeWallpaperLayer()
 
     private let container = UIView()
+    /// Holds everything drawn for the wallpaper and flips it back while the
+    /// window is mirrored for a right-edge swipe, so the photo still reads
+    /// the right way round.
+    private let flipHost = UIView()
     private let imageView = UIImageView()
     private let dimmingView = UIView()
     private let folderBlurView = UIImageView()
@@ -64,10 +68,14 @@ final class HomeWallpaperLayer {
         folderDimmingView.isUserInteractionEnabled = false
         folderDimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
-        container.addSubview(imageView)
-        container.addSubview(dimmingView)
-        container.addSubview(folderBlurView)
-        container.addSubview(folderDimmingView)
+        flipHost.backgroundColor = .clear
+        flipHost.isUserInteractionEnabled = false
+        flipHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(flipHost)
+        flipHost.addSubview(imageView)
+        flipHost.addSubview(dimmingView)
+        flipHost.addSubview(folderBlurView)
+        flipHost.addSubview(folderDimmingView)
     }
 
     /// Puts the wallpaper at the bottom of `window`, under its root view.
@@ -202,8 +210,17 @@ final class HomeWallpaperLayer {
         container.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
+    /// Counter-flips the wallpaper while the window is mirrored for a
+    /// right-edge swipe, so the photo stays the right way round.
+    func setMirrorFlipped(_ flipped: Bool) {
+        let transform = flipped ? CGAffineTransform(scaleX: -1, y: 1) : .identity
+        guard flipHost.transform != transform else { return }
+        flipHost.transform = transform
+    }
+
     private func layoutContents() {
         let bounds = container.bounds
+        flipHost.frame = bounds
         imageView.frame = bounds
         dimmingView.frame = bounds
         folderBlurView.frame = bounds
@@ -224,6 +241,7 @@ final class HomeWallpaperLayer {
         isFolderBackdropShown = false
         screenZoom = 0
         container.transform = .identity
+        flipHost.transform = .identity
     }
 }
 

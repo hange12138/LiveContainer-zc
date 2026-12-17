@@ -21,6 +21,11 @@ struct HomeScreenView: View {
     /// Whether the photo is up in the window under the Home Screen, which it
     /// is drawn here in full until.
     @State private var isBackdropUp = false
+    /// True while the right-edge swipe has the window mirrored horizontally so
+    /// the system's zoom dismissal runs from right to left. The Home Screen
+    /// flips itself back so it stays upright and the zoom source geometry the
+    /// system reads is the mirrored one that matches where the icons appear.
+    @State private var edgeFlip = HomeEdgeFlipState.shared
     @Namespace private var zoomNamespace
 
     var body: some View {
@@ -44,6 +49,7 @@ struct HomeScreenView: View {
                     }
                 }
             }
+            .scaleEffect(x: edgeFlip.isFlipped ? -1 : 1, y: 1, anchor: .center)
             .onChange(of: model.presentedScreen?.id) { _, screenID in
                 // Opening a screen over the Home Screen zooms the Home Screen
                 // out of its icon. The wallpaper, under the Home Screen, is
