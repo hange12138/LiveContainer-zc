@@ -23,21 +23,17 @@ struct HomeZoomSource: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *), let namespace {
-            // While the right-edge swipe mirrors the world, SwiftUI's zoom
-            // source preview snapshots this view from inside the mirrored
-            // context and lands upside down. Make the source's own drawing
-            // transparent in that state (the system still gets its geometry)
-            // and show an identical unmarked copy in its place, which stays
-            // upright because the world it is drawn in is double-flipped.
+            // While the right-edge swipe mirrors the world, the system's zoom
+            // source preview is rendered from this view with its vertical
+            // axis flipped (a snapshot of a negatively-scaled layer), landing
+            // the icon upside down. Pre-flip the source's drawing vertically
+            // in that state so the preview lands upright. The source itself
+            // is hidden by the presentation while mirrored, and the flip is
+            // removed with the rest of the mirrored world on restore.
             content
-                .opacity(edgeFlip.isFlipped ? 0 : 1)
+                .scaleEffect(x: 1, y: edgeFlip.isFlipped ? -1 : 1, anchor: .center)
                 .matchedTransitionSource(id: id, in: namespace) { source in
                     source.clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-                }
-                .overlay {
-                    if edgeFlip.isFlipped {
-                        content
-                    }
                 }
         } else {
             content

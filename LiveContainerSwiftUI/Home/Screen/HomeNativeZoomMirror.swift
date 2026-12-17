@@ -80,11 +80,7 @@ final class HomeMirrorWorld {
                 self?.finish()
             }
             fallback = work
-            // The double-flipped world already looks upright, so waiting
-            // longer for SwiftUI to report its redraw is invisible; a short
-            // timeout would un-mirror the window before SwiftUI has drawn and
-            // flash the desktop mirrored for a frame.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
         } else {
             finish()
         }
@@ -265,11 +261,9 @@ final class HomeNativeZoomMirror {
         let transitioning = presented?.transitionCoordinator != nil
         let elapsed = Date().timeIntervalSince(endTime ?? Date())
         let atRest = presented.map(Self.isCardAtRest) ?? true
-        // A dismissing screen can leave the window at the start of its
-        // completion animation, so leaving the window is not a finish signal:
-        // wait for the card to settle back (cancelled swipe) or for SwiftUI's
-        // onDismiss (presentedScreenDidClose restores the world).
-        if elapsed > 0.55 && (atRest || elapsed > 1.2) && !transitioning {
+        if gone && !transitioning && elapsed > 0.12 {
+            restoreNow()
+        } else if elapsed > 0.55 && (atRest || elapsed > 1.2) && !transitioning {
             restoreNow()
         } else if elapsed > 1.8 {
             restoreNow()

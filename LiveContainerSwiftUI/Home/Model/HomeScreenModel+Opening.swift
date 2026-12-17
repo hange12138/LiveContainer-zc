@@ -151,10 +151,6 @@ extension HomeScreenModel {
     /// has closed, and opens Files or the link question if the screen asked
     /// to add an app.
     func presentedScreenDidClose() {
-        // The presented screen is fully gone now (after its zoom dismissal
-        // finished). If a right-edge swipe mirrored the world for it, put the
-        // world back now rather than racing the system's completion animation.
-        HomeMirrorWorld.shared.restore()
         isCoveredByScreen = false
         zoomsFromRecent = nil
         // Settings and app settings cover the Home Screen full screen, which
