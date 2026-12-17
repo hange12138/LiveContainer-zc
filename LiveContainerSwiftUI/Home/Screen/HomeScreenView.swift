@@ -60,6 +60,9 @@ struct HomeScreenView: View {
                     }
             }
             .scaleEffect(x: edgeFlip.isFlipped ? -1 : 1, y: 1, anchor: .center)
+            .onChange(of: edgeFlip.isFlipped) { _, flipped in
+                if !flipped { HomeEdgeFlipState.shared.homeGeometryDidUpdate() }
+            }
             .onChange(of: model.presentedScreen?.id) { _, screenID in
                 // Opening a screen over the Home Screen zooms the Home Screen
                 // out of its icon. The wallpaper, under the Home Screen, is
