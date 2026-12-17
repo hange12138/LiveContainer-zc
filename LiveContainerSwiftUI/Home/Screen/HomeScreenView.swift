@@ -25,7 +25,6 @@ struct HomeScreenView: View {
     /// the system's zoom dismissal runs from right to left. The Home Screen
     /// flips itself back so it stays upright and the zoom source geometry the
     /// system reads is the mirrored one that matches where the icons appear.
-    @State private var edgeFlip = HomeEdgeFlipState.shared
     @Namespace private var zoomNamespace
 
     var body: some View {
@@ -48,20 +47,6 @@ struct HomeScreenView: View {
                         isBackdropUp = isUp
                     }
                 }
-            }
-            // Sits inside the flip so its reported geometry changes when the
-            // Home Screen redraws unflipped; used to un-mirror the window in
-            // the same frame so the desktop never flashes mirrored.
-            .background(alignment: .topLeading) {
-                Color.clear
-                    .frame(width: 1, height: 1)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { _ in
-                        HomeEdgeFlipState.shared.homeGeometryDidUpdate()
-                    }
-            }
-            .scaleEffect(x: edgeFlip.isFlipped ? -1 : 1, y: 1, anchor: .center)
-            .onChange(of: edgeFlip.isFlipped) { _, flipped in
-                if !flipped { HomeEdgeFlipState.shared.homeGeometryDidUpdate() }
             }
             .onChange(of: model.presentedScreen?.id) { _, screenID in
                 // Opening a screen over the Home Screen zooms the Home Screen
