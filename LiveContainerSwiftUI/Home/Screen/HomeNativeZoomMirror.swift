@@ -67,41 +67,74 @@ final class HomeNativeZoomMirror {
 
     private func findNativePinchGesture(in window: UIWindow,
                                         presentedController: UIViewController?) -> UIPinchGestureRecognizer? {
+        // 扫描完整窗口树：呈现页的捏合关闭识别器可能挂在转场容器/祖先视图
+        // 或其它 window 上，而不是呈现页自己的子树里。
         var roots: [UIView] = []
+        func add(_ view: UIView?) {
+            guard let view, !roots.contains(where: { $0 === view }) else { return }
+            roots.append(view)
+        }
+        add(window)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for candidate in windowScene.windows { add(candidate) }
+        }
         var controller: UIViewController? = presentedController
         while let current = controller {
-            if let view = current.viewIfLoaded { roots.append(view) }
+            add(current.viewIfLoaded)
+            add(current.presentationController?.containerView)
             controller = current.parent
         }
-        var walker = window.rootViewController
-        while let current = walker {
-            if let view = current.viewIfLoaded, !roots.contains(where: { $0 === view }) {
-                roots.append(view)
+        if let presented = presentedController {
+            var ancestor = presented.viewIfLoaded?.superview
+            while let view = ancestor {
+                add(view)
+                ancestor = view.superview
             }
-            walker = current.presentedViewController
+            add(presented.presentedViewController?.viewIfLoaded)
         }
-        if !roots.contains(where: { $0 === window }) { roots.append(window) }
 
-        var found: [UIPinchGestureRecognizer] = []
+        var all: [UIGestureRecognizer] = []
         for root in roots {
-            collectPinchRecognizers(in: root, into: &found)
+            collectRecognizers(in: root, into: &all)
         }
-        return found.first { !Self.targetPairs(of: $0).isEmpty }
+        // 1) 标准 UIPinchGestureRecognizer（排除我们自己的驱动器）
+        if let pinch = all.first(where: {
+            $0 is UIPinchGestureRecognizer && !($0 is RightEdgePinchDriver)
+                && !Self.targetPairs(of: $0).isEmpty
+        }) as? UIPinchGestureRecognizer {
+            return pinch
+        }
+        // 2) 私有子类：类名/目标方法名里带 pinch/zoom/magnif/dismiss 的
+        for recognizer in all where !(recognizer is RightEdgePinchDriver) {
+            let pairs = Self.targetPairs(of: recognizer)
+            guard !pairs.isEmpty else { continue }
+            let className = NSStringFromClass(type(of: recognizer)).lowercased()
+            let looksLikePinch = className.contains("pinch") || className.contains("zoom")
+                || className.contains("magnif") || className.contains("dismiss")
+            let targetsLook = pairs.contains { pair in
+                let selector = NSStringFromSelector(pair.action).lowercased()
+                let targetClass = NSStringFromClass(type(of: pair.target)).lowercased()
+                return selector.contains("pinch") || selector.contains("zoom")
+                    || selector.contains("magnif") || selector.contains("dismiss")
+                    || targetClass.contains("zoom") || targetClass.contains("dismiss")
+            }
+            if looksLikePinch || targetsLook, let pinch = recognizer as? UIPinchGestureRecognizer {
+                return pinch
+            }
+        }
+        return nil
     }
 
-    private func collectPinchRecognizers(in view: UIView?, into result: inout [UIPinchGestureRecognizer]) {
+    private func collectRecognizers(in view: UIView?, into result: inout [UIGestureRecognizer]) {
         guard let view else { return }
         if let recognizers = view.gestureRecognizers {
-            for recognizer in recognizers {
-                if let pinch = recognizer as? UIPinchGestureRecognizer,
-                   !(pinch is RightEdgePinchDriver),
-                   !result.contains(where: { $0 === pinch }) {
-                    result.append(pinch)
-                }
+            for recognizer in recognizers where !result.contains(where: { $0 === recognizer }) {
+                result.append(recognizer)
             }
         }
         for subview in view.subviews {
-            collectPinchRecognizers(in: subview, into: &result)
+            collectRecognizers(in: subview, into: &result)
         }
     }
 
@@ -246,6 +279,14 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
 
     override var numberOfTouches: Int {
         get { trackedTouch != nil ? 2 : 0 }
+    }
+
+    override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {
+        guard let driverWindow = driverWindow ?? self.view?.window else {
+            return super.location(ofTouch: touchIndex, in: view)
+        }
+        guard let view, view !== driverWindow else { return latestPoint }
+        return driverWindow.convert(latestPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
