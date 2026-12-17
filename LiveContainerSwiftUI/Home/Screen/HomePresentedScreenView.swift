@@ -57,6 +57,11 @@ struct HomePresentedScreenView: View {
             HomeNativeZoomHost(enabled: supportsRightEdgeClose)
                 .frame(width: 0, height: 0)
         }
+        .onAppear {
+            if supportsRightEdgeClose {
+                HomeGestureDiagnostics.shared.scheduleShowFromPresentedView()
+            }
+        }
     }
 
     private func sizeChanged(_ newSize: CGSize) {

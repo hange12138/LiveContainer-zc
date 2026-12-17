@@ -11,8 +11,28 @@ import ObjectiveC
 @MainActor
 final class HomeGestureDiagnostics {
     static let shared = HomeGestureDiagnostics()
-    private weak var overlayWindow: UIWindow?
+    private var overlayWindow: UIWindow?
     private var shownKey = ""
+
+    static func activeWindow() -> UIWindow? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+        return windows.first(where: { $0.isKeyWindow }) ?? windows.first
+    }
+
+    static func topPresented(from root: UIViewController?) -> UIViewController? {
+        var current = root
+        while let next = current?.presentedViewController { current = next }
+        return current
+    }
+
+    /// 从 SwiftUI 页面出现时也主动安排一次弹出，避免 HostView 没有触发安装时看不到面板。
+    func scheduleShowFromPresentedView() {
+        guard let window = Self.activeWindow() else { return }
+        let presented = Self.topPresented(from: window.rootViewController)
+        showIfNeeded(presented: presented, window: window)
+    }
 
     func showIfNeeded(presented: UIViewController?, window: UIWindow) {
         let key = "\(ObjectIdentifier(window).hashValue)-\(ObjectIdentifier(presented ?? window).hashValue)"
