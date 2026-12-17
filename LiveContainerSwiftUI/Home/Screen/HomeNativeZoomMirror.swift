@@ -22,7 +22,6 @@ final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
     private weak var sourceRecognizer: UIGestureRecognizer?
     private var mirroredRecognizer: UIScreenEdgePanGestureRecognizer?
-    private var originalEdges: UIScreenEdgePanGestureRecognizer.Edges?
 
     /// Installs the mirrored recogniser if the system's leading-edge zoom
     /// gesture can be found. Returns true when a native mirror is in place.
@@ -45,11 +44,8 @@ final class HomeNativeZoomMirror {
         for pair in pairs {
             mirrored.addTarget(pair.target, action: pair.action)
         }
-        // If the source is itself a screen-edge recogniser, remember its edges
-        // for debugging/back-up; we never change them.
-        if let edge = source as? UIScreenEdgePanGestureRecognizer {
-            originalEdges = edge.edges
-        }
+        // The source recogniser is left untouched; this is a copy of its
+        // target/action pairs on a mirrored right-edge recogniser.
         window.addGestureRecognizer(mirrored)
         installedWindow = window
         sourceRecognizer = source
@@ -65,7 +61,6 @@ final class HomeNativeZoomMirror {
         }
         mirroredRecognizer = nil
         sourceRecognizer = nil
-        originalEdges = nil
         installedWindow = nil
     }
 
@@ -154,7 +149,7 @@ final class HomeNativeZoomMirror {
         var cls: AnyClass? = object_getClass(object)
         while let current = cls {
             if let ivar = class_getInstanceVariable(current, name) {
-                return object_getIvar(object, ivar)
+                return object_getIvar(object, ivar) as AnyObject?
             }
             cls = class_getSuperclass(current)
         }
