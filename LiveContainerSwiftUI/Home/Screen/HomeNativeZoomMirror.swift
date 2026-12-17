@@ -193,6 +193,7 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
 /// SwiftUI bridge that installs the native right-edge mirror on the presented
 /// Settings/Sources screen. It also keeps the presented controller's backing
 /// opaque so no safe-area strip is transparent.
+@MainActor
 struct HomeNativeZoomHost: UIViewRepresentable {
     let enabled: Bool
 
@@ -249,6 +250,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator {
         weak var hostView: HostView?
         var enabled = false
