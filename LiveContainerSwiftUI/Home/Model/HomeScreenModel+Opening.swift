@@ -141,10 +141,6 @@ extension HomeScreenModel {
     /// icon and covers the screen, and so it does on iPad on iOS 17, so the
     /// status bar follows it from then on.
     func present(_ screen: HomePresentedScreen) {
-        // Picture the icon the screen will zoom back into while the desktop
-        // is still upright, to cover the system's upside-down landing preview
-        // during a mirrored right-edge dismissal.
-        HomeLandingIconOverlay.shared.prepare(for: screen, model: self)
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true
         }
