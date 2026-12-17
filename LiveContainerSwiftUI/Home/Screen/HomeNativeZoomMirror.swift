@@ -38,11 +38,12 @@ final class HomeNativeZoomMirror {
         recognizer.delaysTouchesBegan = false
         recognizer.delegate = source.delegate
         recognizer.driverWindow = window
-        let hostView = source.view ?? presentedController?.viewIfLoaded ?? window
         for pair in pairs {
             recognizer.addTarget(pair.target, action: pair.action)
         }
-        hostView.addGestureRecognizer(recognizer)
+        // 挂在窗口上：系统的捏合识别器可能挂在不可交互的转场容器/portal 上，
+        // 挂在它同一个 view 上会收不到触摸。
+        window.addGestureRecognizer(recognizer)
 
         installedWindow = window
         sourceRecognizer = source
