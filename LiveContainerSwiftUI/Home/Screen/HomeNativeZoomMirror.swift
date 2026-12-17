@@ -130,9 +130,11 @@ final class HomeNativeZoomMirror {
     private weak var presentedController: UIViewController?
 
     private var restoreWork: DispatchWorkItem?
+    private var preArmTimeout: DispatchWorkItem?
     private var endTime: Date?
     private var isFlipped = false
     private var isPreArmed = false
+    private var isWaitingForTransition = false
 
     /// Installs the mirrored recogniser if the system's leading-edge zoom
     /// gesture can be found. Returns true when a native mirror is in place.
@@ -209,16 +211,32 @@ final class HomeNativeZoomMirror {
         guard !HomeMirrorWorld.shared.isMirrored else { return }
         isPreArmed = true
         HomeEdgeFlipState.shared.isFlipped = true
+        // If the touch never turns into a swipe, un-flip the Home Screen
+        // again so it can never be left mirrored behind the Settings screen.
+        preArmTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isPreArmed,
+                  !HomeMirrorWorld.shared.isMirrored else { return }
+            self.isPreArmed = false
+            HomeEdgeFlipState.shared.isFlipped = false
+        }
+        preArmTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     fileprivate func edgeTouchAborted() {
         guard !HomeMirrorWorld.shared.isMirrored, isPreArmed else { return }
         isPreArmed = false
+        preArmTimeout?.cancel()
+        preArmTimeout = nil
         HomeEdgeFlipState.shared.isFlipped = false
     }
 
     fileprivate func swipeBegan() {
         isPreArmed = false
+        preArmTimeout?.cancel()
+        preArmTimeout = nil
+        isWaitingForTransition = false
         guard let window = installedWindow else { return }
         restoreWork?.cancel()
         restoreWork = nil
@@ -253,20 +271,35 @@ final class HomeNativeZoomMirror {
     private func checkSettled() {
         guard isFlipped || HomeMirrorWorld.shared.isMirrored else { return }
         let presented = presentedController
-        let gone = presented.map { $0.viewIfLoaded?.window == nil } ?? false
-        // A dismissing screen can leave the window before its zoom animation
-        // has finished, so don't restore the world while the transition is
-        // still running: the animation (and any snapshot it lands with) must
-        // still be seen inside the mirrored world.
-        let transitioning = presented?.transitionCoordinator != nil
         let elapsed = Date().timeIntervalSince(endTime ?? Date())
+
+        // The interactive dismissal is driven by UIKit's transition
+        // coordinator, so its completion is the exact moment the screen is
+        // gone and the Home Screen is visible again. Restoring the world then
+        // - instead of on a timer - is what keeps the icon and the desktop
+        // from being seen mirrored while the zoom animation is still running.
+        if !isWaitingForTransition, let coordinator = presented?.transitionCoordinator {
+            isWaitingForTransition = true
+            coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.restoreNow()
+            }
+        }
+
+        let gone = presented.map { $0.viewIfLoaded?.window == nil } ?? false
+        let transitioning = presented?.transitionCoordinator != nil
         let atRest = presented.map(Self.isCardAtRest) ?? true
-        if gone && !transitioning && elapsed > 0.12 {
+        if elapsed > 1.6 {
             restoreNow()
-        } else if elapsed > 0.55 && (atRest || elapsed > 1.2) && !transitioning {
-            restoreNow()
-        } else if elapsed > 1.8 {
-            restoreNow()
+        } else if !transitioning {
+            // The swipe was cancelled and the screen has sprung back, or the
+            // screen is already gone without a coordinator to wait on.
+            if gone && elapsed > 0.15 {
+                restoreNow()
+            } else if elapsed > 0.5 && atRest {
+                restoreNow()
+            } else {
+                scheduleSettleCheck()
+            }
         } else {
             scheduleSettleCheck()
         }
@@ -432,11 +465,15 @@ private final class HomeEdgeFlipObserver: NSObject {
 }
 
 /// A right-edge pan whose reported translation, velocity and location are
-/// given in the mirrored coordinate space the system's leading-edge handler
-/// expects: the swipe is measured from the screen's right edge, so a physical
-/// leftward drag is reported as positive rightward travel. The values are
-/// taken from the finger's physical screen positions, independent of any
-/// view flip, so the numbers stay continuous while the window is mirrored.
+/// expressed in the mirrored world the system's leading-edge handler works in:
+/// the swipe starts at the screen's right edge, which is the leading edge once
+/// the window is mirrored, so a physical leftward drag is reported as positive
+/// rightward travel.
+///
+/// Every value comes from the finger's position in ordinary screen terms, so
+/// the whole gesture is measured in one coordinate space from beginning to end
+/// - mixing flipped and unflipped readings would make the reported travel jump
+/// the moment the window is mirrored.
 private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestureRecognizer {
     weak var mirror: HomeNativeZoomMirror?
     private var trackedTouch: UITouch?
@@ -449,29 +486,25 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
         samples.removeAll()
     }
 
-    /// The finger's position in ordinary screen terms, independent of whether
-    /// the window is currently mirrored. `UITouch.location(in:)` reports in
-    /// the window's own (mirrored) coordinate space once the window is
-    /// flipped, so undo that flip here.
-    private func physicalPoint(of touch: UITouch) -> CGPoint? {
+    /// The finger's position on screen, unaffected by whether the window is
+    /// currently mirrored, mapped into the mirrored world: the right edge is
+    /// the leading edge, so the horizontal axis is counted from the right.
+    private func logicalPoint(of touch: UITouch) -> CGPoint? {
         guard let window = self.view as? UIWindow else { return nil }
         let inWindow = touch.location(in: window)
-        if window.transform.a < 0 {
-            return CGPoint(x: window.bounds.width - inWindow.x, y: inWindow.y)
-        }
-        return inWindow
+        return CGPoint(x: window.bounds.width - inWindow.x, y: inWindow.y)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // A fresh touch sequence always starts from its own first touch:
         // anything left over from a previous swipe must never leak in.
-        if let touch = touches.first, let point = physicalPoint(of: touch) {
+        if let touch = touches.first, let point = logicalPoint(of: touch) {
             trackedTouch = touch
             startPoint = point
             latestPoint = point
             samples = [(touch.timestamp, point)]
             if let window = self.view as? UIWindow,
-               point.x >= window.bounds.width - 30 {
+               point.x <= 30 {
                 mirror?.edgeTouchBegan()
             }
         }
@@ -479,7 +512,7 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = touches.first ?? trackedTouch, let point = physicalPoint(of: touch) {
+        if let touch = touches.first ?? trackedTouch, let point = logicalPoint(of: touch) {
             if trackedTouch !== touch {
                 trackedTouch = touch
                 startPoint = point
@@ -497,18 +530,16 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
         let wasPossible = state == .possible || state == .failed
         super.touchesEnded(touches, with: event)
         if wasPossible { mirror?.edgeTouchAborted() }
-        if trackedTouch.map({ touch in touches.contains(where: { $0 === touch }) }) ?? false {
-            clearTracking()
-        }
+        // The travel and speed are read by the system's handler while it
+        // finishes the dismissal, so the samples must stay until the gesture
+        // is reset - clearing them here would report zero travel and make the
+        // swipe spring back instead of closing.
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         let wasPossible = state == .possible || state == .failed
         super.touchesCancelled(touches, with: event)
         if wasPossible { mirror?.edgeTouchAborted() }
-        if trackedTouch.map({ touch in touches.contains(where: { $0 === touch }) }) ?? false {
-            clearTracking()
-        }
     }
 
     override func reset() {
@@ -517,28 +548,23 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
     }
 
     override func translation(in view: UIView?) -> CGPoint {
-        guard trackedTouch != nil else { return .zero }
-        // Logical (mirrored) space: x grows from the physical right edge to
-        // the left; y is unchanged.
-        return CGPoint(x: -(latestPoint.x - startPoint.x), y: latestPoint.y - startPoint.y)
+        CGPoint(x: latestPoint.x - startPoint.x, y: latestPoint.y - startPoint.y)
     }
 
     override func velocity(in view: UIView?) -> CGPoint {
-        guard let last = samples.last, let first = samples.first else { return .zero }
-        let elapsed = last.time - first.time
-        guard elapsed > 0.008 else { return .zero }
-        let vx = (last.point.x - first.point.x) / elapsed
-        let vy = (last.point.y - first.point.y) / elapsed
-        return CGPoint(x: -vx, y: vy)
+        guard let first = samples.first, let last = samples.last else {
+            return super.velocity(in: view)
+        }
+        let dt = last.time - first.time
+        guard dt > 0.008 else { return .zero }
+        return CGPoint(x: (last.point.x - first.point.x) / dt,
+                       y: (last.point.y - first.point.y) / dt)
     }
 
     override func location(in view: UIView?) -> CGPoint {
-        guard let window = self.view as? UIWindow, trackedTouch != nil else {
-            return super.location(in: view)
-        }
-        let logical = CGPoint(x: window.bounds.width - latestPoint.x, y: latestPoint.y)
-        guard let view, view !== window else { return logical }
-        return window.convert(logical, to: view)
+        guard let window = self.view as? UIWindow else { return latestPoint }
+        guard let view, view !== window else { return latestPoint }
+        return window.convert(latestPoint, to: view)
     }
 }
 
