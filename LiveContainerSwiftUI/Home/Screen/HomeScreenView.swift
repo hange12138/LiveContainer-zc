@@ -49,6 +49,16 @@ struct HomeScreenView: View {
                     }
                 }
             }
+            // Sits inside the flip so its reported geometry changes when the
+            // Home Screen redraws unflipped; used to un-mirror the window in
+            // the same frame so the desktop never flashes mirrored.
+            .background(alignment: .topLeading) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { _ in
+                        HomeEdgeFlipState.shared.homeGeometryDidUpdate()
+                    }
+            }
             .scaleEffect(x: edgeFlip.isFlipped ? -1 : 1, y: 1, anchor: .center)
             .onChange(of: model.presentedScreen?.id) { _, screenID in
                 // Opening a screen over the Home Screen zooms the Home Screen
