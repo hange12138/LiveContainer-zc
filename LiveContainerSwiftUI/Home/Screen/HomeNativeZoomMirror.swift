@@ -12,11 +12,12 @@ import ObjectiveC
 /// The screen opened by SwiftUI's zoom transition is closed by a system pan
 /// recogniser whose handler expects a left-to-right drag. We look up that
 /// recogniser, copy its target/action pairs onto a `UIScreenEdgePanGestureRecognizer`
-/// configured for the right edge, and present mirrored translation, velocity and
-/// location values to the system handler. The system therefore drives the exact
-/// same transition (including follow-finger scaling and the return into the
-/// source icon) for a right-to-left swipe, while the original left-edge
-/// recogniser stays completely untouched.
+/// configured for the right edge, and present mirrored translation/velocity to
+/// the system handler while leaving the touch location physical. The handler
+/// therefore sees positive inward progress for a leftward swipe, while the
+/// screen's follow-finger position moves left with the finger instead of
+/// mirroring the left edge's rightward slide. The original left-edge recogniser
+/// stays completely untouched.
 @MainActor
 final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
@@ -186,12 +187,101 @@ private final class MirroredRightEdgePanGestureRecognizer: UIScreenEdgePanGestur
         return value
     }
 
-    override func location(in view: UIView?) -> CGPoint {
-        var value = super.location(in: view)
-        let width = (view ?? self.view)?.bounds.width ?? 0
-        if width > 0 {
-            value.x = width - value.x
+}
+
+/// SwiftUI bridge that installs the native right-edge mirror on the presented
+/// Settings/Sources screen. It also keeps the presented controller's backing
+/// opaque so no safe-area strip is transparent.
+struct HomeNativeZoomHost: UIViewRepresentable {
+    let enabled: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView()
+        view.coordinator = context.coordinator
+        context.coordinator.enabled = enabled
+        context.coordinator.hostView = view
+        return view
+    }
+
+    func updateUIView(_ view: HostView, context: Context) {
+        context.coordinator.enabled = enabled
+        context.coordinator.hostView = view
+        view.attachIfNeeded()
+        view.ensureOpaqueBacking()
+    }
+
+    static func dismantleUIView(_ view: HostView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    final class HostView: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                coordinator?.remove()
+            } else {
+                attachIfNeeded()
+                ensureOpaqueBacking()
+            }
         }
-        return value
+
+        func attachIfNeeded() {
+            guard let window else { return }
+            coordinator?.install(on: window, presentedController: enclosingViewController())
+        }
+
+        func enclosingViewController() -> UIViewController? {
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let controller = current as? UIViewController { return controller }
+                responder = current.next
+            }
+            return nil
+        }
+
+        func ensureOpaqueBacking() {
+            guard let controller = enclosingViewController() else { return }
+            controller.view.backgroundColor = .systemBackground
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var hostView: HostView?
+        var enabled = false
+        private let mirror = HomeNativeZoomMirror()
+        private var workItems: [DispatchWorkItem] = []
+
+        func install(on window: UIWindow, presentedController: UIViewController?) {
+            guard enabled else { return }
+            if mirror.install(in: window, presentedController: presentedController) { return }
+            // The system may create its leading-edge gesture shortly after the
+            // view appears. Retry briefly without installing any custom
+            // animation fallback.
+            for item in workItems { item.cancel() }
+            workItems.removeAll()
+            for delay in [0.05, 0.12, 0.25, 0.5, 0.9] {
+                var work: DispatchWorkItem?
+                work = DispatchWorkItem { [weak self, weak window] in
+                    guard let self, self.enabled, let window else { return }
+                    if let work { self.workItems.removeAll { $0 === work } }
+                    let controller = self.hostView?.enclosingViewController() ?? presentedController
+                    _ = self.mirror.install(in: window, presentedController: controller)
+                }
+                if let work {
+                    workItems.append(work)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                }
+            }
+        }
+
+        func remove() {
+            for item in workItems { item.cancel() }
+            workItems.removeAll()
+            mirror.remove()
+        }
     }
 }
