@@ -19,11 +19,6 @@ import ObjectiveC
 final class HomeEdgeFlipState {
     static let shared = HomeEdgeFlipState()
     var isFlipped = false
-    /// The icon of the screen that was last opened in the zoom transition.
-    /// Kept until the next screen opens so the source's mirrored-world
-    /// pre-flip doesn't change mid-transition when the presentation starts
-    /// reporting itself as dismissed.
-    var zoomTargetID: String?
     /// Called once the Home Screen has drawn its unflipped layout, so the
     /// window can be un-mirrored in the very same frame.
     @ObservationIgnored var onUnflipped: (() -> Void)?
@@ -135,6 +130,8 @@ final class HomeNativeZoomMirror {
     private weak var presentedController: UIViewController?
 
     private var restoreWork: DispatchWorkItem?
+    private var landingPollWork: DispatchWorkItem?
+    private var isLandingCoverShown = false
     private var endTime: Date?
     private var isFlipped = false
     private var isPreArmed = false
@@ -227,6 +224,7 @@ final class HomeNativeZoomMirror {
         guard let window = installedWindow else { return }
         restoreWork?.cancel()
         restoreWork = nil
+        stopLandingPoll()
         endTime = nil
         if !HomeMirrorWorld.shared.isMirrored {
             isFlipped = true
@@ -244,6 +242,48 @@ final class HomeNativeZoomMirror {
         guard isFlipped || HomeMirrorWorld.shared.isMirrored else { return }
         if endTime == nil { endTime = Date() }
         scheduleSettleCheck()
+        startLandingPoll()
+    }
+
+    /// Watches the dismissing card as it finishes shrinking. Once it is nearly
+    /// gone (the system is about to show its flipped landing preview), cover
+    /// the icon's place with the upright snapshot kept from before opening.
+    private func startLandingPoll() {
+        stopLandingPoll()
+        pollLanding()
+    }
+
+    private func stopLandingPoll() {
+        landingPollWork?.cancel()
+        landingPollWork = nil
+        isLandingCoverShown = false
+        HomeLandingIconOverlay.shared.hide()
+    }
+
+    private func pollLanding() {
+        guard isFlipped || HomeMirrorWorld.shared.isMirrored, endTime != nil else { return }
+        if let presented = presentedController {
+            let gone = presented.viewIfLoaded?.window == nil
+            var scale: CGFloat = 1
+            if let layer = presented.viewIfLoaded?.layer, let current = layer.presentation() {
+                scale = abs(current.affineTransform().a)
+            }
+            if gone || scale < 0.16 {
+                HomeLandingIconOverlay.shared.show()
+                isLandingCoverShown = true
+            } else if isLandingCoverShown && scale > 0.3 {
+                HomeLandingIconOverlay.shared.hide()
+                isLandingCoverShown = false
+            }
+        } else {
+            HomeLandingIconOverlay.shared.show()
+            isLandingCoverShown = true
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.pollLanding()
+        }
+        landingPollWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.008, execute: work)
     }
 
     private func scheduleSettleCheck() {
@@ -292,6 +332,7 @@ final class HomeNativeZoomMirror {
     private func restoreNow() {
         restoreWork?.cancel()
         restoreWork = nil
+        stopLandingPoll()
         endTime = nil
         isPreArmed = false
         isFlipped = false
@@ -412,6 +453,85 @@ final class HomeNativeZoomMirror {
             cls = class_getSuperclass(current)
         }
         return nil
+    }
+}
+
+/// Shows an upright snapshot of the opened screen's icon above everything
+/// while a mirrored right-edge dismissal lands. In the mirrored world the
+/// system's zoom landing preview is rendered vertically flipped; this covers
+/// it with the icon as it looked before the screen opened, until the mirrored
+/// world is restored.
+@MainActor
+final class HomeLandingIconOverlay {
+    static let shared = HomeLandingIconOverlay()
+
+    private var image: UIImage?
+    private var iconRect: CGRect = .zero
+    private weak var hostWindow: UIWindow?
+    private var overlayWindow: UIWindow?
+    private var imageView: UIImageView?
+
+    func prepare(for screen: HomePresentedScreen, model: HomeScreenModel) {
+        hide()
+        if #available(iOS 18.0, *), let item = screen.sourceItem,
+           let frame = model.iconFrame(of: item), frame.width > 1, frame.height > 1,
+           let window = Self.keyWindow(), window.bounds.width > 0 {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = UIScreen.main.scale
+            format.opaque = false
+            let renderer = UIGraphicsImageRenderer(bounds: frame, format: format)
+            let snapshot = renderer.image { _ in
+                window.drawHierarchy(in: frame, afterScreenUpdates: false)
+            }
+            image = snapshot
+            iconRect = frame
+            hostWindow = window
+        } else {
+            image = nil
+            hostWindow = nil
+        }
+    }
+
+    func show() {
+        if let overlayWindow, !overlayWindow.isHidden { return }
+        guard let image, let host = hostWindow ?? Self.keyWindow() else { return }
+        if overlayWindow == nil {
+            let window: UIWindow
+            if let scene = host.windowScene {
+                window = UIWindow(windowScene: scene)
+            } else {
+                window = UIWindow(frame: host.bounds)
+            }
+            window.windowLevel = UIWindow.Level(rawValue: host.windowLevel.rawValue + 1)
+            window.backgroundColor = .clear
+            window.isUserInteractionEnabled = false
+            let controller = UIViewController()
+            controller.view.backgroundColor = .clear
+            controller.view.isUserInteractionEnabled = false
+            let view = UIImageView()
+            view.isUserInteractionEnabled = false
+            controller.view.addSubview(view)
+            window.rootViewController = controller
+            overlayWindow = window
+            imageView = view
+        }
+        imageView?.image = image
+        imageView?.frame = iconRect
+        overlayWindow?.frame = host.bounds
+        overlayWindow?.isHidden = false
+    }
+
+    func hide() {
+        overlayWindow?.isHidden = true
+        overlayWindow = nil
+        imageView = nil
+    }
+
+    private static func keyWindow() -> UIWindow? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+        return windows.first { $0.isKeyWindow } ?? windows.first
     }
 }
 
