@@ -40,6 +40,9 @@ final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
     private weak var sourceRecognizer: UIGestureRecognizer?
     private var mirroredRecognizer: MirroredRightEdgePanGestureRecognizer?
+    /// Gesture recognisers don't keep their targets alive, so the observer is
+    /// held here for as long as the mirrored recogniser exists.
+    private var flipObserver: HomeEdgeFlipObserver?
     private weak var presentedController: UIViewController?
 
     /// The presented screen's view, whose drawn content is counter-flipped
@@ -75,6 +78,7 @@ final class HomeNativeZoomMirror {
         // The observer goes first so the window is already mirrored when the
         // system's handler receives the same gesture event.
         let observer = HomeEdgeFlipObserver(mirror: self)
+        flipObserver = observer
         mirrored.addTarget(observer, action: #selector(HomeEdgeFlipObserver.handle(_:)))
         for pair in pairs {
             mirrored.addTarget(pair.target, action: pair.action)
@@ -99,6 +103,7 @@ final class HomeNativeZoomMirror {
             installedWindow?.removeGestureRecognizer(mirroredRecognizer)
         }
         mirroredRecognizer = nil
+        flipObserver = nil
         sourceRecognizer = nil
         presentedController = nil
         installedWindow = nil
