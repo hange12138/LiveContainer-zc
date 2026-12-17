@@ -368,6 +368,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
 
         func install(on window: UIWindow, presentedController: UIViewController?) {
             guard enabled else { return }
+            HomeGestureDiagnostics.shared.showIfNeeded(presented: presentedController, window: window)
             if mirror.install(in: window, presentedController: presentedController) { return }
             for item in workItems { item.cancel() }
             workItems.removeAll()
