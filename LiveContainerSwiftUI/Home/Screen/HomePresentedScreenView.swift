@@ -102,9 +102,16 @@ struct HomePresentedScreenView: View {
               presentedView.window != nil else { return }
 
         collapse.onProgress = { progress in
-            // The wallpaper follows the same zoom as the screen being pulled
-            // back, frame by frame, with no separate animation fighting it.
+            // While the finger is down, the wallpaper follows the same shrink
+            // as the screen being pulled back, frame by frame.
             HomeWallpaperLayer.shared.setScreenZoom(progress: 1 - progress, animated: false)
+        }
+        collapse.onSettle = { dismiss in
+            // On release, wallpaper runs alongside the snapshot's spring:
+            // back to full size if it sprang open, back to its zoomed state
+            // if the screen is collapsing into the icon.
+            HomeWallpaperLayer.shared.setScreenZoom(progress: dismiss ? 0 : 1,
+                                                    animated: true, duration: 0.40)
         }
         collapse.onFinish = { completed in
             if completed {

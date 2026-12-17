@@ -46,12 +46,13 @@ struct HomePageIcons: View {
                     .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + showing.midX, y: showing.midY)
                     .zIndex(live == nil ? 0 : 1)
                 } else if case .folder(let folderID) = placement.item,
-                          let folder = shown.folders[folderID],
-                          model.folderDrawsLarge(placement.item) {
-                    // A folder drawn large takes four icons' places, and its
-                    // corner follows the finger while it's resized.
+                          let folder = shown.folders[folderID] {
+                    // Every folder on the pages is the same view, at 1x1 as
+                    // well as large/wide/tall. Swapping between two views when
+                    // a small folder's handle started resizing killed that
+                    // first gesture and made the folder need a second drag.
                     let live = model.folderLiveFrame(placement.item)
-                    let large = model.isLargeFolder(placement.item)
+                    let large = model.folderDrawsLarge(placement.item)
                     let frame = large ? folderFrame(of: placement.slot, in: shown) : nil
                     let tile = live.map(\.size)
                         ?? frame.map(\.size)

@@ -36,62 +36,65 @@ struct HomeZoomTarget {
     }
 }
 
-/// Drives the reverse of the system zoom transition interactively for a
-/// presented screen. The system zoom transition (used by the leading edge)
-/// reduces the whole presented screen into the source icon by changing its
-/// frame and corner radius under a spring. This does the same in UIKit:
+/// Mirrors the system's interactive zoom dismissal for a presented screen
+/// from the trailing edge.
 ///
-/// - takes a snapshot of the presented view and puts it in the window over the
-///   Home Screen, hiding the real view while the gesture runs;
-/// - interpolates the snapshot's frame from the full screen to the source
-///   icon's frame (not an affine scale, so corner radii stay circular and the
-///   content keeps the same aspect morph the system transition has);
-/// - retargets a spring on every touch move, so the screen follows the finger
-///   with the same slight lag and carries its velocity into the release;
-/// - on completion, leaves the snapshot exactly over the icon and asks the
-///   caller to dismiss, so the hand-off is seamless.
+/// The system's leading-edge dismissal has two distinct parts:
 ///
-/// Kept free of any Settings-specific state so the app launch/closing zoom
-/// can reuse the same controller later.
+/// 1. **While the finger is down**, the whole presented screen shrinks in
+///    place (a uniform scale with rounded corners) and follows the finger on
+///    both axes, so it can be slid up and down as well as sideways. It does
+///    not morph toward the icon yet.
+/// 2. **On release**, the shrunken screen springs into the app's icon at its
+///    Home Screen position and corner radius, carrying the finger's velocity,
+///    and then the screen is dismissed without replaying another transition.
+///
+/// This controller implements both parts with a snapshot in the window. It is
+/// kept free of Settings-specific state so app launch/closing zoom animations
+/// can reuse it later.
 @MainActor
 final class HomeZoomTransitionController {
-    /// Called with the transition's progress (0 open, 1 at the icon) every
-    /// frame, for effects layered with the wallpaper.
+    /// Interactive drag progress (0 at rest, 1 at a full-width swipe), for
+    /// effects layered with the wallpaper while the finger is down.
     var onProgress: ((CGFloat) -> Void)?
-    /// Called once when a release settles: `true` when it collapsed into the
-    /// icon and the caller should dismiss the presented screen; `false` when
-    /// it sprang back open.
+    /// Called when the finger is released: true if the screen will collapse
+    /// into the icon, false if it will spring back open. Lets the wallpaper
+    /// run its companion spring for the same duration.
+    var onSettle: ((Bool) -> Void)?
+    /// Called once the release animation ends: true when the caller should
+    /// dismiss the presented screen, false when it sprang back open.
     var onFinish: ((Bool) -> Void)?
 
     private enum Phase: Equatable {
         case idle
         case interactive
-        case settling(dismiss: Bool)
+        case settling
     }
 
     private var phase: Phase = .idle
     private weak var presentedView: UIView?
-    private weak var hostWindow: UIWindow?
     private var snapshotContainer: UIView?
+    private weak var snapshotContent: UIView?
     private var startFrame: CGRect = .zero
     private var targetFrame: CGRect = .zero
     private var targetCornerRadius: CGFloat = 0
     private var edge: HomeZoomEdge = .trailing
     private var progress: CGFloat = 0
-    private var velocity: CGFloat = 0
-    private var targetProgress: CGFloat = 0
-    /// Spring response and damping, matching the system zoom transition's
-    /// feel. While the finger is down it is tighter, then relaxes on release.
-    private var response: CGFloat = 0.22
-    private var damping: CGFloat = 0.86
-    private var displayLink: CADisplayLink?
-    private var lastTimestamp: CFTimeInterval = 0
+    private var settleToken = 0
     private var isFinishingDismissal = false
 
     /// How much of the screen's width a full swipe travels.
-    var collapseDistanceShare: CGFloat = 0.60
+    var collapseDistanceShare: CGFloat = 0.62
     /// How far along before releasing closes the screen.
     var dismissThreshold: CGFloat = 0.26
+
+    /// Shrink while following the finger, matching the system's interactive
+    /// zoom dismissal: a gentle uniform scale and progressively rounded
+    /// corners. Release then springs from here into the icon.
+    private let interactiveScaleReduction: CGFloat = 0.12
+    private let interactiveCornerShare: CGFloat = 0.10
+    private let interactiveCornerCap: CGFloat = 44
+    private let settleDuration: TimeInterval = 0.40
 
     var isActive: Bool { phase != .idle }
 
@@ -118,218 +121,176 @@ final class HomeZoomTransitionController {
         }
 
         self.presentedView = presentedView
-        hostWindow = window
         startFrame = start
         targetFrame = resolvedTarget.frame
         targetCornerRadius = max(0, resolvedTarget.cornerRadius)
         self.edge = edge
         snapshotContainer = snapshot
+        snapshotContent = snapshot.subviews.first
         progress = 0
-        velocity = 0
-        targetProgress = 0
-        response = 0.22
-        damping = 0.86
+        settleToken += 1
         isFinishingDismissal = false
         phase = .interactive
 
         presentedView.isHidden = true
-        applyFrame(progress: 0)
-        startDisplayLink()
+        applyInteractive(translation: .zero, progress: 0)
         return true
     }
 
-    /// Follows the finger. `translation` is the gesture's translation in the
-    /// window's coordinates.
+    /// Follows the finger while the screen is pulled back. `translation` is
+    /// the gesture's translation in the window's coordinates; the screen
+    /// follows it on both axes and shrinks with horizontal progress.
     func update(translation: CGPoint) {
         guard phase == .interactive else { return }
-        let sign = edge.dragSign
         let width = max(startFrame.width, 320)
-        let dragged = max(0, translation.x * sign)
+        let dragged = max(0, translation.x * edge.dragSign)
         let raw = dragged / (width * collapseDistanceShare)
-        targetProgress = min(max(raw, 0), 1)
-        response = 0.22
-        damping = 0.86
-        if displayLink == nil { startDisplayLink() }
+        progress = min(max(raw, 0), 1)
+        applyInteractive(translation: translation, progress: progress)
+        onProgress?(progress)
     }
 
-    /// Ends the finger drag. Uses the current progress, the projected
-    /// translation and the flick velocity to decide whether to collapse into
-    /// the icon or spring back open.
+    /// Ends the drag and springs either into the icon or back open.
     func end(translation: CGPoint, velocityX: CGFloat) {
         guard phase == .interactive else { return }
-        let sign = edge.dragSign
         let width = max(startFrame.width, 320)
         let share = max(width * collapseDistanceShare, 1)
+        let dragged = max(0, translation.x * edge.dragSign)
+        progress = min(max(dragged / share, 0), 1)
+        applyInteractive(translation: translation, progress: progress)
+
         let projectedX = translation.x + velocityX * 0.22
-        let projected = max(0, projectedX * sign) / share
-        let flicked = velocityX * sign > 650
+        let projected = max(0, projectedX * edge.dragSign) / share
+        let flicked = velocityX * edge.dragSign > 650
         let passed = progress > dismissThreshold || projected > 0.42 || flicked
-        settle(dismiss: passed, gestureProgressVelocity: velocityX * sign / share)
+        settle(dismiss: passed, velocityX: velocityX)
     }
 
     /// Cancels the interaction and springs the screen back open.
     func cancel() {
-        switch phase {
-        case .interactive:
-            settle(dismiss: false, gestureProgressVelocity: 0)
-        case .settling, .idle:
-            break
-        }
+        guard phase == .interactive else { return }
+        settle(dismiss: false, velocityX: 0)
     }
 
     /// Immediately restores everything, for the presented view disappearing
-    /// by another path (the Home button, the system edge swipe, etc.).
+    /// by another path (the Home button, the system leading-edge swipe, etc.).
     func resetImmediately() {
-        stopDisplayLink()
+        settleToken += 1
         let wasDismissing = isFinishingDismissal
         phase = .idle
+        snapshotContainer?.layer.removeAllAnimations()
         if let snapshotContainer {
-            snapshotContainer.removeFromSuperview()
+            UIView.performWithoutAnimation {
+                snapshotContainer.removeFromSuperview()
+            }
         }
         snapshotContainer = nil
+        snapshotContent = nil
         if !wasDismissing {
             presentedView?.isHidden = false
         }
         presentedView = nil
-        hostWindow = nil
         isFinishingDismissal = false
         progress = 0
-        velocity = 0
-        targetProgress = 0
     }
 
-    private func settle(dismiss: Bool, gestureProgressVelocity: CGFloat) {
-        // Let the spring carry the finger's flick velocity into the release,
-        // like the system transition's final spring.
-        if abs(gestureProgressVelocity) > abs(velocity) {
-            velocity = (velocity + gestureProgressVelocity) * 0.5
-        }
-        phase = .settling(dismiss: dismiss)
-        targetProgress = dismiss ? 1 : 0
-        response = dismiss ? 0.34 : 0.36
-        damping = dismiss ? 0.84 : 0.86
-        if displayLink == nil { startDisplayLink() }
-    }
+    // MARK: Interactive phase
 
-    // MARK: Animation
-
-    private func startDisplayLink() {
-        guard displayLink == nil else { return }
-        lastTimestamp = 0
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        link.add(to: .main, forMode: .common)
-        displayLink = link
-    }
-
-    private func stopDisplayLink() {
-        displayLink?.invalidate()
-        displayLink = nil
-        lastTimestamp = 0
-    }
-
-    @objc private func tick(_ link: CADisplayLink) {
-        guard let snapshotContainer else {
-            resetImmediately()
-            return
-        }
-        let now = link.timestamp
-        if lastTimestamp == 0 {
-            lastTimestamp = now
-            return
-        }
-        var dt = CGFloat(now - lastTimestamp)
-        lastTimestamp = now
-        dt = min(max(dt, 1.0 / 240.0), 1.0 / 30.0)
-
-        // Integrate the spring in small fixed substeps for stability at
-        // 120Hz and with large velocities.
-        let step: CGFloat = 1.0 / 180.0
-        var remaining = dt
-        let omega = 2 * CGFloat.pi / max(response, 0.05)
-        let stiffness = omega * omega
-        let dampingCoefficient = 2 * damping * omega
-        while remaining > 0 {
-            let h = min(step, remaining)
-            let acceleration = stiffness * (targetProgress - progress) - dampingCoefficient * velocity
-            velocity += acceleration * h
-            progress += velocity * h
-            remaining -= h
-        }
-        progress = min(max(progress, -0.04), 1.04)
-
-        let settled = abs(targetProgress - progress) < 0.0025 && abs(velocity) < 0.08
-        if settled {
-            progress = targetProgress
-            velocity = 0
-            applyFrame(progress: progress)
-            finishSettling()
-            return
-        }
-        applyFrame(progress: progress)
-        _ = snapshotContainer
-    }
-
-    private func applyFrame(progress raw: CGFloat) {
+    private func applyInteractive(translation: CGPoint, progress: CGFloat) {
         guard let container = snapshotContainer else { return }
-        let p = min(max(raw, -0.02), 1.02)
-        let frame = CGRect(
-            x: startFrame.minX + (targetFrame.minX - startFrame.minX) * p,
-            y: startFrame.minY + (targetFrame.minY - startFrame.minY) * p,
-            width: startFrame.width + (targetFrame.width - startFrame.width) * p,
-            height: startFrame.height + (targetFrame.height - startFrame.height) * p
-        )
-        // The system rounds progressively toward the icon's own corner
-        // radius. Interpolating the frame itself (instead of scaling a fixed
-        // layer) keeps the corners circular while the aspect morphs.
-        let radius = max(0, targetCornerRadius * p)
+        let p = min(max(progress, 0), 1)
+        let scale = 1 - interactiveScaleReduction * p
+        let size = CGSize(width: startFrame.width * scale, height: startFrame.height * scale)
+        // The screen follows the finger on both axes: sideways while it is
+        // pulled back, and up/down exactly as the finger wanders.
+        let center = CGPoint(x: startFrame.midX + translation.x,
+                             y: startFrame.midY + translation.y)
+        let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                           width: size.width, height: size.height)
+        let cornerLimit = min(interactiveCornerCap, min(startFrame.width, startFrame.height) * interactiveCornerShare)
+        let radius = cornerLimit * p
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        container.layer.bounds = CGRect(origin: .zero, size: frame.size)
-        container.layer.position = CGPoint(x: frame.midX, y: frame.midY)
+        container.frame = frame
         container.layer.cornerRadius = radius
+        snapshotContent?.frame = CGRect(origin: .zero, size: frame.size)
+        CATransaction.commit()
+
         container.layer.cornerCurve = .continuous
         container.layer.masksToBounds = true
-        // Resize the hosted snapshot with the container; its autoresizing
-        // mask also does this during layout but updating here keeps it in
-        // lockstep on every display-link frame.
-        for subview in container.subviews {
-            subview.frame = container.bounds
-        }
-        CATransaction.commit()
-        onProgress?(min(max(raw, 0), 1))
     }
 
-    private func finishSettling() {
-        guard case .settling(let dismiss) = phase else { return }
-        phase = .idle
-        stopDisplayLink()
+    // MARK: Release phase
 
-        if dismiss {
+    private func settle(dismiss: Bool, velocityX: CGFloat) {
+        guard phase == .interactive, let container = snapshotContainer else { return }
+        phase = .settling
+        settleToken += 1
+        let token = settleToken
+        onSettle?(dismiss)
+
+        let finalFrame = dismiss ? targetFrame : startFrame
+        let finalRadius = dismiss ? targetCornerRadius : 0
+        let currentFrame = container.frame
+        let currentCenter = CGPoint(x: currentFrame.midX, y: currentFrame.midY)
+
+        // Carry the finger's flick velocity into the spring when collapsing
+        // into the icon, like the system's zoom dismissal.
+        let travel = hypot(finalFrame.midX - currentCenter.x, finalFrame.midY - currentCenter.y)
+            + hypot(finalFrame.width - currentFrame.width, finalFrame.height - currentFrame.height) * 0.5
+        let forwardVelocity = max(0, velocityX * edge.dragSign)
+        let normalizedVelocity = dismiss && travel > 1
+            ? min(forwardVelocity / travel, 7) : 0
+
+        let duration = dismiss ? settleDuration : 0.34
+        let damping: CGFloat = dismiss ? 0.84 : 0.88
+
+        UIView.animate(withDuration: duration, delay: 0,
+                       usingSpringWithDamping: damping,
+                       initialSpringVelocity: normalizedVelocity,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            container.frame = finalFrame
+            container.layer.cornerRadius = finalRadius
+            if let content = self.snapshotContent {
+                content.frame = CGRect(origin: .zero, size: finalFrame.size)
+            }
+        } completion: { [weak self] finished in
+            guard let self, finished, self.settleToken == token, self.phase == .settling else {
+                return
+            }
+            self.finishSettling(dismissed: dismiss)
+        }
+    }
+
+    private func finishSettling(dismissed: Bool) {
+        guard phase == .settling else { return }
+        phase = .idle
+        settleToken += 1
+        if dismissed {
             isFinishingDismissal = true
             let container = snapshotContainer
             presentedView?.isHidden = true
-            // Ask the caller to remove the presented screen without its own
-            // zoom transition playing a second time. Keep the snapshot over
-            // the icon for that turn so there is no flash.
+            // The snapshot now sits exactly over the source icon. Ask the
+            // caller to remove the presented screen with the system's own
+            // zoom transition disabled, so no second animation plays.
             onFinish?(true)
             container?.removeFromSuperview()
             snapshotContainer = nil
+            snapshotContent = nil
             presentedView = nil
-            hostWindow = nil
             isFinishingDismissal = false
         } else {
-            // Restore the real view first, then remove the snapshot at the
-            // same frame, so springing back open is seamless.
+            // Restore the real view, then remove the snapshot at the same
+            // resting frame, so springing back open is seamless.
             presentedView?.isHidden = false
             snapshotContainer?.removeFromSuperview()
             snapshotContainer = nil
+            snapshotContent = nil
             presentedView = nil
-            hostWindow = nil
             onFinish?(false)
         }
         progress = 0
-        velocity = 0
-        targetProgress = 0
     }
 
     // MARK: Snapshot
@@ -338,9 +299,6 @@ final class HomeZoomTransitionController {
         let container = UIView(frame: frame)
         container.backgroundColor = view.backgroundColor ?? .systemBackground
         container.isUserInteractionEnabled = false
-        container.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        container.layer.bounds = CGRect(origin: .zero, size: frame.size)
-        container.layer.position = CGPoint(x: frame.midX, y: frame.midY)
         container.layer.cornerCurve = .continuous
         container.layer.masksToBounds = true
         container.clipsToBounds = true
@@ -502,7 +460,7 @@ struct HomeEdgePanInstaller: UIViewRepresentable {
             case .changed:
                 let translation = gesture.translation(in: gesture.view)
                 guard translation.x * edge.dragSign > 0,
-                      abs(translation.x) >= abs(translation.y) else { return }
+                      abs(translation.x) >= abs(translation.y) * 0.6 else { return }
                 onChanged(translation)
             case .ended:
                 onEnded(gesture.translation(in: gesture.view),

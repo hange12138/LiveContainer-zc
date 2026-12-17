@@ -342,7 +342,9 @@ struct HomeFolderCell: View {
                 drawn.append(DrawnIcon(
                     item: item,
                     rect: mix(from, place.rect, progress),
-                    opensFolder: place.opensFolder,
+                    // At 1x1 the mini icons are just part of the folder icon;
+                    // tapping anywhere on it opens the folder, as before.
+                    opensFolder: shown.shape == .icon ? true : place.opensFolder,
                     opacity: 1
                 ))
             } else if small.indices.contains(index) {
