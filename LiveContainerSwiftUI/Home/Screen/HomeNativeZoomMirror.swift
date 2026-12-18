@@ -7,139 +7,170 @@ import SwiftUI
 import UIKit
 import ObjectiveC
 
-/// 方案 A（纯系统驱动，零镜像、零坐标取反、零自写位移）——捏合驱动版：
+/// 方案 A（纯系统驱动）——捏合关闭驱动版。
 ///
-/// 左缘右滑驱动（UIScreenEdgePanGestureRecognizer）的 handler 把
-/// progress 绑定在 translation.x 的正负号上：给它真实的右侧负值，它会
-/// 反向插值（界面放大）并在松手时取消回弹，所以那个驱动天生只认左缘。
-/// 但系统 zoom 全屏呈现同时支持“捏合缩小返回”（用户确认双指可缩小并回桌面），
-/// 这是一个独立且对称的原生关闭驱动（UIPinchGestureRecognizer 的 targets）。
-/// 这里把它的 target/action 原样复制到右缘单指手势上，用滑动距离模拟捏合
-/// 的 scale/velocity（scale 从 1 减小），由系统自己执行原生 zoom 缩小回图标。
+/// 诊断面板确认了系统 zoom 全屏呈现自带的三个关闭驱动：
+///   _UIParallaxTransitionPanGestureRecognizer（edges = .left）→ _UIEdgePanDismissSubInteraction.handlePan:
+///   UISwipeDownDismissGestureRecognizer → _UISwipeDownDismissSubInteraction.handlePan:
+///   UIPinchGestureRecognizer / UITransformGestureRecognizer → _UIPinchDismissSubInteraction.handlePinch:
+/// 左缘边缘驱动的 progress 绑定在 translation.x 的正负号上，从右缘喂负值只会放大
+/// 并回弹，所以右缘借用的是**捏合关闭驱动**：它只认 scale / velocity / 中心点，
+/// 没有左右方向语义。右缘单指左滑换算成 scale 从 1 减小，中心点就是手指真实位置，
+/// 于是系统自己把卡片缩小、跟随手指向左、松手飞回图标——没有任何自写动画、
+/// 没有镜像、没有坐标取反、没有位移补偿。
 @MainActor
 final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
-    private weak var sourceRecognizer: UIGestureRecognizer?
-    private var driverRecognizer: RightEdgePinchDriver?
+    private var driver: RightEdgePinchDriver?
     private weak var presentedController: UIViewController?
+    private var fallback: UIScreenEdgePanGestureRecognizer?
+    private var retries: [DispatchWorkItem] = []
+    private var isInstalledFlag = false
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
-        if installedWindow === window, driverRecognizer != nil { return true }
+        if installedWindow === window, isInstalledFlag { return true }
         if window !== installedWindow { remove() }
-        guard let source = findNativePinchGesture(in: window,
-                                                   presentedController: presentedController)
-        else { return false }
-        let pairs = Self.targetPairs(of: source)
-        guard !pairs.isEmpty else { return false }
-
-        let recognizer = RightEdgePinchDriver(target: nil, action: nil)
-        recognizer.cancelsTouchesInView = false
-        recognizer.delaysTouchesBegan = false
-        recognizer.delegate = source.delegate
-        recognizer.driverWindow = window
-        for pair in pairs {
-            recognizer.addTarget(pair.target, action: pair.action)
-        }
-        // 挂在窗口上：系统的捏合识别器可能挂在不可交互的转场容器/portal 上，
-        // 挂在它同一个 view 上会收不到触摸。
-        window.addGestureRecognizer(recognizer)
-
-        installedWindow = window
-        sourceRecognizer = source
-        driverRecognizer = recognizer
         self.presentedController = presentedController
-        return true
+
+        // 系统的关闭交互在呈现动画结束后才装上，按多个时间点重试。
+        attempt(in: window)
+        if isInstalledFlag { return true }
+        retries.forEach { $0.cancel() }
+        retries.removeAll()
+        for delay in [0.2, 0.45, 0.8, 1.2, 1.8, 2.6, 3.6] {
+            var work: DispatchWorkItem?
+            work = DispatchWorkItem { [weak self, weak window] in
+                guard let self, let window else { return }
+                if let work { self.retries.removeAll { $0 === work } }
+                guard !self.isInstalledFlag else { return }
+                self.attempt(in: window)
+            }
+            if let work {
+                retries.append(work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+        }
+        return isInstalledFlag
+    }
+
+    private func attempt(in window: UIWindow) {
+        guard !isInstalledFlag else { return }
+        if let pinch = findPinchDismiss(in: window) {
+            let pairs = Self.targetPairs(of: pinch)
+            guard !pairs.isEmpty else { return }
+            let gesture = RightEdgePinchDriver(target: nil, action: nil)
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.driverWindow = window
+            for pair in pairs {
+                gesture.addTarget(pair.target, action: pair.action)
+            }
+            window.addGestureRecognizer(gesture)
+            driver = gesture
+            installedWindow = window
+            isInstalledFlag = true
+            return
+        }
+        // 兜底：找不到捏合驱动时，挂系统左缘关闭驱动（方向仍是系统逻辑方向）。
+        if fallback == nil, let pan = findEdgePanDismiss(in: window) {
+            let pairs = Self.targetPairs(of: pan)
+            guard !pairs.isEmpty else { return }
+            let gesture = UIScreenEdgePanGestureRecognizer(target: nil, action: nil)
+            gesture.edges = .right
+            gesture.maximumNumberOfTouches = 1
+            gesture.minimumNumberOfTouches = 1
+            gesture.cancelsTouchesInView = false
+            gesture.delegate = pan.delegate
+            for pair in pairs {
+                gesture.addTarget(pair.target, action: pair.action)
+            }
+            window.addGestureRecognizer(gesture)
+            fallback = gesture
+            installedWindow = window
+            isInstalledFlag = true
+        }
     }
 
     func remove() {
-        if let driverRecognizer {
-            driverRecognizer.view?.removeGestureRecognizer(driverRecognizer)
-        }
-        driverRecognizer = nil
-        sourceRecognizer = nil
+        retries.forEach { $0.cancel() }
+        retries.removeAll()
+        if let driver { driver.view?.removeGestureRecognizer(driver) }
+        if let fallback { fallback.view?.removeGestureRecognizer(fallback) }
+        driver = nil
+        fallback = nil
         presentedController = nil
         installedWindow = nil
+        isInstalledFlag = false
     }
 
-    var isInstalled: Bool { driverRecognizer != nil }
+    var isInstalled: Bool { isInstalledFlag }
 
-    // MARK: Finding the system pinch-to-dismiss driver
+    // MARK: 查找系统的关闭驱动
 
-    private func findNativePinchGesture(in window: UIWindow,
-                                        presentedController: UIViewController?) -> UIPinchGestureRecognizer? {
-        // 扫描完整窗口树：呈现页的捏合关闭识别器可能挂在转场容器/祖先视图
-        // 或其它 window 上，而不是呈现页自己的子树里。
-        var roots: [UIView] = []
-        func add(_ view: UIView?) {
-            guard let view, !roots.contains(where: { $0 === view }) else { return }
-            roots.append(view)
-        }
-        add(window)
+    private func allRecognizers(in window: UIWindow) -> [UIGestureRecognizer] {
+        var roots: [UIView] = [window]
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
-            for candidate in windowScene.windows { add(candidate) }
-        }
-        var controller: UIViewController? = presentedController
-        while let current = controller {
-            add(current.viewIfLoaded)
-            add(current.presentationController?.containerView)
-            controller = current.parent
-        }
-        if let presented = presentedController {
-            var ancestor = presented.viewIfLoaded?.superview
-            while let view = ancestor {
-                add(view)
-                ancestor = view.superview
+            for candidate in windowScene.windows where !roots.contains(where: { $0 === candidate }) {
+                roots.append(candidate)
             }
-            add(presented.presentedViewController?.viewIfLoaded)
         }
-
-        var all: [UIGestureRecognizer] = []
+        var result: [UIGestureRecognizer] = []
         for root in roots {
-            collectRecognizers(in: root, into: &all)
+            collect(in: root, into: &result)
         }
-        // 1) 标准 UIPinchGestureRecognizer（排除我们自己的驱动器）
-        if let pinch = all.first(where: {
-            $0 is UIPinchGestureRecognizer && !($0 is RightEdgePinchDriver)
-                && !Self.targetPairs(of: $0).isEmpty
-        }) as? UIPinchGestureRecognizer {
-            return pinch
-        }
-        // 2) 私有子类：类名/目标方法名里带 pinch/zoom/magnif/dismiss 的
-        for recognizer in all where !(recognizer is RightEdgePinchDriver) {
-            let pairs = Self.targetPairs(of: recognizer)
-            guard !pairs.isEmpty else { continue }
-            let className = NSStringFromClass(type(of: recognizer)).lowercased()
-            let looksLikePinch = className.contains("pinch") || className.contains("zoom")
-                || className.contains("magnif") || className.contains("dismiss")
-            let targetsLook = pairs.contains { pair in
-                let selector = NSStringFromSelector(pair.action).lowercased()
-                let targetClass = NSStringFromClass(type(of: pair.target)).lowercased()
-                return selector.contains("pinch") || selector.contains("zoom")
-                    || selector.contains("magnif") || selector.contains("dismiss")
-                    || targetClass.contains("zoom") || targetClass.contains("dismiss")
-            }
-            if looksLikePinch || targetsLook, let pinch = recognizer as? UIPinchGestureRecognizer {
-                return pinch
-            }
-        }
-        return nil
+        return result
     }
 
-    private func collectRecognizers(in view: UIView?, into result: inout [UIGestureRecognizer]) {
-        guard let view else { return }
+    private func collect(in view: UIView, into result: inout [UIGestureRecognizer]) {
         if let recognizers = view.gestureRecognizers {
             for recognizer in recognizers where !result.contains(where: { $0 === recognizer }) {
                 result.append(recognizer)
             }
         }
         for subview in view.subviews {
-            collectRecognizers(in: subview, into: &result)
+            collect(in: subview, into: &result)
         }
     }
 
-    // MARK: Private target/action extraction
+    /// 捏合关闭驱动：target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
+    private func findPinchDismiss(in window: UIWindow) -> UIPinchGestureRecognizer? {
+        let recognizers = allRecognizers(in: window)
+        var candidates: [UIPinchGestureRecognizer] = []
+        for recognizer in recognizers {
+            guard let pinch = recognizer as? UIPinchGestureRecognizer,
+                  !(pinch is RightEdgePinchDriver) else { continue }
+            candidates.append(pinch)
+        }
+        // 1) 目标类/方法名里明确带 pinch 关闭交互的
+        for pinch in candidates {
+            let pairs = Self.targetPairs(of: pinch)
+            let matches = pairs.contains { pair in
+                let selector = NSStringFromSelector(pair.action).lowercased()
+                let targetClass = NSStringFromClass(type(of: pair.target)).lowercased()
+                return selector.contains("pinch")
+                    || targetClass.contains("pinchdismiss")
+                    || (targetClass.contains("pinch") && targetClass.contains("dismiss"))
+            }
+            if matches { return pinch }
+        }
+        // 2) 其次接受任何系统捏合识别器
+        return candidates.first
+    }
+
+    /// 左缘关闭驱动：`_UIParallaxTransitionPanGestureRecognizer` / edges = .left。
+    private func findEdgePanDismiss(in window: UIWindow) -> UIScreenEdgePanGestureRecognizer? {
+        for recognizer in allRecognizers(in: window) {
+            guard let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
+                  !(edge is RightEdgePinchDriver) else { continue }
+            guard edge.edges.contains(.left), !Self.targetPairs(of: edge).isEmpty else { continue }
+            return edge
+        }
+        return nil
+    }
+
+    // MARK: target/action 读取
 
     private struct TargetAction {
         let target: AnyObject
@@ -184,8 +215,9 @@ final class HomeNativeZoomMirror {
     }
 }
 
-/// 右缘单指左滑，向系统原生捏合关闭驱动上报“捏合缩小”的 scale / velocity
-/// 与手指位置。不绘制任何动画，动画全部由系统 zoom 转场完成。
+/// 右缘单指左滑，伪装成系统的“捏合缩小”：scale 从 1 递减、velocity 为负、
+/// 中心点就是手指的真实位置。它把系统的 `handlePinch:` 当作自己的 target，
+/// 所以缩放、跟手、松手回图标全部由系统原生 zoom 关闭交互完成。
 private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     weak var driverWindow: UIWindow?
     private var trackedTouch: UITouch?
@@ -194,35 +226,36 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var currentScale: CGFloat = 1
     private var currentVelocity: CGFloat = 0
-    private var didBegin = false
+    private var hasBegun = false
+
+    private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 
     private func clearTracking() {
         trackedTouch = nil
         samples.removeAll()
     }
 
-    private func physicalPoint(of touch: UITouch) -> CGPoint? {
-        guard let window = driverWindow ?? (view as? UIWindow) ?? view?.window else { return nil }
+    private func point(of touch: UITouch) -> CGPoint? {
+        guard let window else { return nil }
         return touch.location(in: window)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = touches.first, let point = physicalPoint(of: touch),
-           let window = driverWindow ?? view?.window,
-           point.x >= window.bounds.width - 32 {
-            trackedTouch = touch
-            startPoint = point
-            latestPoint = point
-            samples = [(touch.timestamp, point)]
-            didBegin = false
-            currentScale = 1
-            currentVelocity = 0
-        }
+        // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
+        guard let touch = touches.first, let window, let point = point(of: touch) else { return }
+        guard point.x >= window.bounds.width - 34 else { return }
+        trackedTouch = touch
+        startPoint = point
+        latestPoint = point
+        samples = [(touch.timestamp, point)]
+        hasBegun = false
+        currentScale = 1
+        currentVelocity = 0
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first ?? trackedTouch, trackedTouch != nil,
-              let point = physicalPoint(of: touch) else { return }
+              let point = point(of: touch), let window else { return }
         latestPoint = point
         let time = touch.timestamp
         samples.append((time, point))
@@ -230,33 +263,33 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
 
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
-        guard dx < -4, abs(dx) > abs(dy) else { return }
+        guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
 
+        let width = max(window.bounds.width, 320)
         let travel = -dx
-        let width = max(driverWindow?.bounds.width ?? view?.window?.bounds.width ?? 390, 320)
-        currentScale = max(0.08, 1 - travel / (width * 0.62))
-        if let last = samples.last, let first = samples.first,
-           last.time - first.time > 0.008 {
-            let v = -(last.point.x - first.point.x) / (last.time - first.time)
-            currentVelocity = -(v / (width * 0.62))
+        let span = width * 0.55
+        currentScale = max(0.02, 1 - travel / span)
+        if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
+            let speed = -(last.point.x - first.point.x) / (last.time - first.time)
+            currentVelocity = -(speed / span)
         }
-        if !didBegin {
-            didBegin = true
-            state = .began
-        } else {
+        if !hasBegun {
+            hasBegun = true
+            if state == .possible { state = .began }
+        } else if state == .began || state == .changed {
             state = .changed
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if didBegin {
+        if hasBegun, state == .began || state == .changed {
             state = .ended
         }
         clearTracking()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        if didBegin {
+        if hasBegun, state == .began || state == .changed {
             state = .cancelled
         }
         clearTracking()
@@ -264,7 +297,7 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
 
     override func reset() {
         super.reset()
-        didBegin = false
+        hasBegun = false
         currentScale = 1
         currentVelocity = 0
     }
@@ -283,19 +316,15 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     }
 
     override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {
-        guard let driverWindow = driverWindow ?? self.view?.window else {
-            return super.location(ofTouch: touchIndex, in: view)
-        }
-        guard let view, view !== driverWindow else { return latestPoint }
-        return driverWindow.convert(latestPoint, to: view)
+        guard let window else { return super.location(ofTouch: touchIndex, in: view) }
+        guard let view, view !== window else { return latestPoint }
+        return window.convert(latestPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
-        guard let driverWindow = driverWindow ?? self.view?.window else {
-            return super.location(in: view)
-        }
-        guard let view, view !== driverWindow else { return latestPoint }
-        return driverWindow.convert(latestPoint, to: view)
+        guard let window else { return super.location(in: view) }
+        guard let view, view !== window else { return latestPoint }
+        return window.convert(latestPoint, to: view)
     }
 }
 
@@ -364,32 +393,13 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         weak var hostView: HostView?
         var enabled = false
         private let mirror = HomeNativeZoomMirror()
-        private var workItems: [DispatchWorkItem] = []
 
         func install(on window: UIWindow, presentedController: UIViewController?) {
             guard enabled else { return }
-            HomeGestureDiagnostics.shared.showIfNeeded(presented: presentedController, window: window)
-            if mirror.install(in: window, presentedController: presentedController) { return }
-            for item in workItems { item.cancel() }
-            workItems.removeAll()
-            for delay in [0.05, 0.12, 0.25, 0.5, 0.9, 1.5] {
-                var work: DispatchWorkItem?
-                work = DispatchWorkItem { [weak self, weak window] in
-                    guard let self, self.enabled, let window else { return }
-                    if let work { self.workItems.removeAll { $0 === work } }
-                    let controller = self.hostView?.enclosingViewController() ?? presentedController
-                    _ = self.mirror.install(in: window, presentedController: controller)
-                }
-                if let work {
-                    workItems.append(work)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-                }
-            }
+            _ = mirror.install(in: window, presentedController: presentedController)
         }
 
         func remove() {
-            for item in workItems { item.cancel() }
-            workItems.removeAll()
             mirror.remove()
         }
     }
