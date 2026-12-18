@@ -18,6 +18,59 @@ import ObjectiveC
 /// 没有左右方向语义。右缘单指左滑换算成 scale 从 1 减小，中心点就是手指真实位置，
 /// 于是系统自己把卡片缩小、跟随手指向左、松手飞回图标——没有任何自写动画、
 /// 没有镜像、没有坐标取反、没有位移补偿。
+
+/// 临时调试 HUD：显示驱动是否安装、系统 handlePinch: 实际读到的 scale/velocity。
+@MainActor
+final class HomeEdgeDebugHUD {
+    static let shared = HomeEdgeDebugHUD()
+    private var window: UIWindow?
+    private let label = UILabel()
+    private var pending: String = ""
+    private var scheduled = false
+
+    func show(_ text: String) {
+        pending = text
+        guard !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduled = false
+            self.render(self.pending)
+        }
+    }
+
+    private func render(_ text: String) {
+        if window == nil { setUp() }
+        label.text = text
+        label.sizeToFit()
+        let size = label.bounds.size
+        let y: CGFloat = 64
+        label.frame = CGRect(x: 8, y: y, width: min(max(size.width + 12, 190), 360), height: max(size.height + 8, 48))
+    }
+
+    private func setUp() {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = .alert + 30
+        w.backgroundColor = .clear
+        w.isUserInteractionEnabled = false
+        let vc = UIViewController()
+        vc.view.backgroundColor = .clear
+        vc.view.isUserInteractionEnabled = false
+        w.rootViewController = vc
+        label.numberOfLines = 0
+        label.font = .monospacedSystemFont(ofSize: 11, weight: .bold)
+        label.textColor = .white
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.82)
+        label.layer.cornerRadius = 8
+        label.clipsToBounds = true
+        label.isUserInteractionEnabled = false
+        vc.view.addSubview(label)
+        w.isHidden = false
+        self.window = w
+    }
+}
+
 @MainActor
 final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
@@ -26,6 +79,7 @@ final class HomeNativeZoomMirror {
     private var fallback: UIScreenEdgePanGestureRecognizer?
     private var retries: [DispatchWorkItem] = []
     private var isInstalledFlag = false
+    private static var hookedMethods = Set<String>()
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
@@ -65,11 +119,15 @@ final class HomeNativeZoomMirror {
             gesture.driverWindow = window
             for pair in pairs {
                 gesture.addTarget(pair.target, action: pair.action)
+                Self.hookPinchHandler(target: pair.target, action: pair.action)
             }
             window.addGestureRecognizer(gesture)
             driver = gesture
             installedWindow = window
             isInstalledFlag = true
+            let targetName = pairs.first.map { NSStringFromClass(type(of: $0.target)) } ?? "nil"
+            let selName = pairs.first.map { NSStringFromSelector($0.action) } ?? "nil"
+            HomeEdgeDebugHUD.shared.show("INSTALLED PINCH\ntarget=\(targetName)\nsel=\(selName)")
             return
         }
         // 兜底：找不到捏合驱动时，挂系统左缘关闭驱动（方向仍是系统逻辑方向）。
@@ -89,6 +147,7 @@ final class HomeNativeZoomMirror {
             fallback = gesture
             installedWindow = window
             isInstalledFlag = true
+            HomeEdgeDebugHUD.shared.show("INSTALLED FALLBACK EDGE PAN")
         }
     }
 
@@ -172,6 +231,35 @@ final class HomeNativeZoomMirror {
 
     // MARK: target/action 读取
 
+    /// 临时：hook 系统的 handlePinch:，把系统实际读到的 scale/velocity/state 显示在 HUD。
+    private static func hookPinchHandler(target: AnyObject, action: Selector) {
+        let cls: AnyClass = object_getClass(target) ?? type(of: target)
+        let key = "\(NSStringFromClass(cls))-\(NSStringFromSelector(action))"
+        guard !hookedMethods.contains(key),
+              let method = class_getInstanceMethod(cls, action) else { return }
+        hookedMethods.insert(key)
+        let original = method_getImplementation(method)
+        typealias OriginalFn = @convention(c) (AnyObject, Selector, UIPinchGestureRecognizer) -> Void
+        let originalFn = unsafeBitCast(original, to: OriginalFn.self)
+        let block: @convention(block) (AnyObject, UIPinchGestureRecognizer) -> Void = { object, gesture in
+            let scale = gesture.scale
+            let velocity = gesture.velocity
+            let state = gesture.state.rawValue
+            let touches = gesture.numberOfTouches
+            let loc = gesture.location(in: nil)
+            let text = "HOOK handlePinch\nscale=\(String(format: "%.3f", scale))\nvel=\(String(format: "%.3f", velocity))\nstate=\(state) touches=\(touches)\nloc=\(Int(loc.x)),\(Int(loc.y))"
+            if Thread.isMainThread {
+                HomeEdgeDebugHUD.shared.show(text)
+            } else {
+                DispatchQueue.main.async { HomeEdgeDebugHUD.shared.show(text) }
+            }
+            originalFn(object, action, gesture)
+        }
+        let imp = imp_implementationWithBlock(block)
+        method_setImplementation(method, imp)
+    }
+
+
     private struct TargetAction {
         let target: AnyObject
         let action: Selector
@@ -251,6 +339,7 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         hasBegun = false
         currentScale = 1
         currentVelocity = 0
+        HomeEdgeDebugHUD.shared.show("DRIVER began x=\(Int(point.x)) width=\(Int(window.bounds.width))")
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -268,11 +357,20 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         let width = max(window.bounds.width, 320)
         let travel = -dx
         let span = width * 0.55
-        currentScale = max(0.02, 1 - travel / span)
+        // 实验：系统捏合关闭的 progress 疑似按 scale - 1 计算，
+        // 上一版传 <1 反而放大；这里改为 >1 观察是否缩小。
+        currentScale = min(1.9, 1 + travel / span)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = -(last.point.x - first.point.x) / (last.time - first.time)
-            currentVelocity = -(speed / span)
+            currentVelocity = speed / span
         }
+        if !hasBegun {
+            hasBegun = true
+            if state == .possible { state = .began }
+        } else if state == .began || state == .changed {
+            state = .changed
+        }
+        HomeEdgeDebugHUD.shared.show("DRIVER move\ndx=\(Int(dx)) scale=\(String(format: "%.3f", currentScale))\nvel=\(String(format: "%.3f", currentVelocity))")
         if !hasBegun {
             hasBegun = true
             if state == .possible { state = .began }
@@ -285,6 +383,7 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         if hasBegun, state == .began || state == .changed {
             state = .ended
         }
+        HomeEdgeDebugHUD.shared.show("DRIVER ended began=\(hasBegun) state=\(state.rawValue)")
         clearTracking()
     }
 
