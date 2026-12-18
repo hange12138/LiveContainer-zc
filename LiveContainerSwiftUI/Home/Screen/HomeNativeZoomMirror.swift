@@ -16,7 +16,16 @@ import ObjectiveC
 final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
     private var driver: EdgePinchDismissDriver?
+    private weak var nativePinch: UIGestureRecognizer?
     private weak var nativeLeftEdgePan: UIGestureRecognizer?
+    /// The mirror installed on a window. The presented screen tears it down as
+    /// it goes away so the single-finger edge driver can never linger on the
+    /// Home Screen and keep driving the old pinch-dismiss interaction.
+    private static weak var active: HomeNativeZoomMirror?
+
+    static func tearDownActive() {
+        active?.remove()
+    }
     private weak var presentedController: UIViewController?
     private var retries: [DispatchWorkItem] = []
     private var leftPanSuppression: [DispatchWorkItem] = []
@@ -27,6 +36,7 @@ final class HomeNativeZoomMirror {
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
         if installedWindow === window, isInstalledFlag { return true }
         if window !== installedWindow { remove() }
+        Self.active = self
         self.presentedController = presentedController
 
         // 系统左缘 pan 可能比捏合驱动晚装上，也可能被系统重新启用，
@@ -67,6 +77,8 @@ final class HomeNativeZoomMirror {
         gesture.delaysTouchesBegan = false
         gesture.delegate = gestureDelegate
         gesture.driverWindow = window
+        gesture.systemPinch = source
+        nativePinch = source
         for pair in pairs {
             gesture.addTarget(pair.target, action: pair.action)
         }
@@ -74,6 +86,7 @@ final class HomeNativeZoomMirror {
         driver = gesture
         installedWindow = window
         isInstalledFlag = true
+        Self.active = self
 
     }
 
@@ -82,13 +95,18 @@ final class HomeNativeZoomMirror {
         retries.removeAll()
         leftPanSuppression.forEach { $0.cancel() }
         leftPanSuppression.removeAll()
-        if let driver { driver.view?.removeGestureRecognizer(driver) }
+        if let driver {
+            driver.releaseSystemPinchIfNeeded()
+            (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
+        }
         driver = nil
+        nativePinch = nil
         nativeLeftEdgePan?.isEnabled = true
         nativeLeftEdgePan = nil
         presentedController = nil
         installedWindow = nil
         isInstalledFlag = false
+        if Self.active === self { Self.active = nil }
     }
 
     var isInstalled: Bool { isInstalledFlag }
@@ -261,6 +279,12 @@ final class HomeNativeZoomMirror {
 private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private enum Edge { case left, right }
     weak var driverWindow: UIWindow?
+    /// The system zoom-dismiss recognizer this driver feeds when a single
+    /// finger swipes in from an edge. While our edge swipe owns the gesture
+    /// it is paused, so a second finger landing later (a pinch started from an
+    /// edge) cannot also drive the same interaction and leave an enlarged
+    /// ghost layer.
+    weak var systemPinch: UIGestureRecognizer?
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
@@ -280,6 +304,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.removeAll()
     }
 
+    func releaseSystemPinchIfNeeded() {}
+
     /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
     /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
     /// `_UIPinchDismissSubInteraction` 取消并瞬间跳回 1.0，造成画面闪一下。
@@ -289,6 +315,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
+        if state == .possible { state = .failed }
     }
 
     private func point(of touch: UITouch) -> CGPoint? {
@@ -311,6 +338,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         latestPoint = point
         hasLocation = true
         if touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
+            abandonBeforeDriving()
+            return
+        }
+        if let systemPinch, systemPinch.numberOfTouches > 1
+            || systemPinch.state == .began || systemPinch.state == .changed {
             abandonBeforeDriving()
             return
         }
@@ -360,6 +392,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 abandonBeforeDriving()
                 return
             }
+            if let systemPinch, systemPinch.numberOfTouches > 1
+                || systemPinch.state == .began || systemPinch.state == .changed {
+                abandonBeforeDriving()
+                return
+            }
             // 边缘按住至少 45ms（或已明显横滑）才接管：双指捏合的第二根
             // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
             // 造成系统关闭交互跳一下。
@@ -389,7 +426,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = touches.first(where: { $0 === trackedTouch }), let point = point(of: touch) {
+        // A finger we never tracked (e.g. a second finger during an already
+        // committed edge swipe) lifting must not finish the gesture.
+        guard let touch = touches.first(where: { $0 === trackedTouch }) else { return }
+        if let point = point(of: touch) {
             latestPoint = point
         }
         if hasBegun, state == .began || state == .changed {
@@ -410,6 +450,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             state = .ended
         }
         clearTracking()
+        releaseSystemPinchIfNeeded()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -417,6 +458,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             state = .cancelled
         }
         clearTracking()
+        releaseSystemPinchIfNeeded()
     }
 
     override func reset() {
@@ -426,6 +468,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentVelocity = 0
         currentTranslation = .zero
         startEdge = nil
+        releaseSystemPinchIfNeeded()
     }
 
     override var scale: CGFloat {
@@ -481,11 +524,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 }
 
-/// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹。
+/// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹；
+/// 但绝不允许它和系统真正的双指捏合关闭识别器同时驱动同一个 zoom 关闭交互
+/// （两者同时驱动会让缩放互相叠加，出现放大虚影）。边缘单指一旦开始驱动，
+/// 后落下的第二根手指不会再唤醒系统捏合，松手时也不会触发系统取消回弹。
 private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+        if let driver = gestureRecognizer as? EdgePinchDismissDriver,
+           let systemPinch = driver.systemPinch, systemPinch === otherGestureRecognizer {
+            return false
+        }
+        if let driver = otherGestureRecognizer as? EdgePinchDismissDriver,
+           let systemPinch = driver.systemPinch, systemPinch === gestureRecognizer {
+            return false
+        }
+        return true
     }
 }
 

@@ -151,6 +151,9 @@ extension HomeScreenModel {
     /// has closed, and opens Files or the link question if the screen asked
     /// to add an app.
     func presentedScreenDidClose() {
+        // Make sure the presented screen's single-finger zoom-dismiss driver
+        // is gone before the Home Screen takes touches again.
+        HomeNativeZoomMirror.tearDownActive()
         isCoveredByScreen = false
         zoomsFromRecent = nil
         // Settings and app settings cover the Home Screen full screen, which

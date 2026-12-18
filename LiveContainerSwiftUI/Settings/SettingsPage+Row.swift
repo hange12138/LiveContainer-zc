@@ -49,7 +49,7 @@ extension SettingsPage {
             // Developer's, where the Settings app keeps its own advanced settings.
             ("hammer.fill", .gray, "com.apple.graphic-icon.developer-tools")
         case .sourceManagement:
-            ("arrow.down.circle.fill", .blue, "com.apple.graphic-icon.app-store")
+            ("sparkles", .blue, SettingsIcon.bundledSourcesIcon)
         }
     }
 }

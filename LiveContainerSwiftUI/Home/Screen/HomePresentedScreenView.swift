@@ -57,6 +57,9 @@ struct HomePresentedScreenView: View {
             HomeNativeZoomHost(enabled: supportsRightEdgeClose)
                 .frame(width: 0, height: 0)
         }
+        .onDisappear {
+            HomeNativeZoomMirror.tearDownActive()
+        }
 
     }
 

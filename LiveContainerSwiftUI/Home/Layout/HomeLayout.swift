@@ -355,11 +355,18 @@ struct HomeLayout: Codable, Equatable, Sendable {
     mutating func respill(keeping kept: HomeItem) {
         if case .page(let page, _)? = slot(of: kept) {
             while !fits(pages[page]) {
-                // The empty places at the end of the page give way first, so
-                // icons put down by hand stay where they were put for as long
-                // as they can.
+                // Every empty place gives way before a real icon does: the
+                // gaps left by hand-placed icons are free room for the kept
+                // item to grow into, so a folder growing on a page with empty
+                // rows must never push a bottom icon to the next page while
+                // unused blank places are still on the page. Drop the trailing
+                // blanks first, then any remaining gaps from the bottom up.
                 if let blank = pages[page].last, blank.isBlank {
                     pages[page].removeLast()
+                    continue
+                }
+                if let blankIndex = pages[page].lastIndex(where: { $0.isBlank && $0 != kept }) {
+                    pages[page].remove(at: blankIndex)
                     continue
                 }
                 guard let index = pages[page].lastIndex(where: { $0 != kept }) else {

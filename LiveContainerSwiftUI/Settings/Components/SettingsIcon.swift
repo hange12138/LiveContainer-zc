@@ -15,8 +15,12 @@ struct SettingsIcon: View {
     /// The tile's color.
     let color: Color
     /// The Settings app's icon for the same thing, as an IconServices graphic
-    /// icon type, such as com.apple.graphic-icon.gear.
+    /// icon type, such as com.apple.graphic-icon.gear. The special value
+    /// `bundledSourcesIcon` draws the desktop Sources icon artwork instead.
     let graphicIcon: String?
+
+    /// Draws the same bundled artwork the Home Screen's Sources icon uses.
+    static let bundledSourcesIcon = "zc.icon.appSources"
 
     @ScaledMetric private var size: Double
 
@@ -30,10 +34,14 @@ struct SettingsIcon: View {
     }
 
     var body: some View {
-        let key = graphicIcon.map { SettingsGraphicIcons.Key(type: $0, size: size) }
+        let isBundledSources = graphicIcon == Self.bundledSourcesIcon
+        let key = isBundledSources ? nil : graphicIcon.map { SettingsGraphicIcons.Key(type: $0, size: size) }
 
         Group {
-            if let key, let image = SettingsGraphicIcons.shared.image(key) {
+            if isBundledSources {
+                HomeSourcesArtwork(size: size, cornerRadius: size * SettingsDesign.iconCornerRatio)
+                    .accessibilityHidden(true)
+            } else if let key, let image = SettingsGraphicIcons.shared.image(key) {
                 Image(uiImage: image)
                     .resizable()
                     .frame(width: size, height: size)

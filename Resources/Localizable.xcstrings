@@ -27835,13 +27835,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "应用源管理"
+            "value": "应用源"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "應用源管理"
+            "value": "應用源"
           }
         }
       }
@@ -34118,7 +34118,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装过的 IPA 会留在这里。可在设置 → 应用源管理里打开“保存安装包”。"
+            "value": "安装过的 IPA 会留在这里。可在设置 → 应用源里打开“保存安装包”。"
           }
         },
         "zh-Hant": {
@@ -38114,13 +38114,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shows a Home button inside your apps."
+            "value": "Shows a Home button when apps open outside multitask mode. Tap it to return to the container desktop."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在你的 App 内显示主屏幕按钮。"
+            "value": "开启后非多任务模式打开app会显示主屏幕按钮，点击返回容器桌面"
           }
         }
       }
