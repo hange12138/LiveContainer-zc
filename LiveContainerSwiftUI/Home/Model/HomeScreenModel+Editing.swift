@@ -365,7 +365,7 @@ extension HomeScreenModel {
                     isDropping = true
                     isDroppingIntoFolder = true
                     Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .milliseconds(400))
+                        try? await Task.sleep(for: .milliseconds(450))
                         guard let self, self.isDropping,
                               self.drag?.mergeTarget == mergeTarget,
                               !self.folderFormationGhosts.isEmpty else { return }
@@ -577,10 +577,15 @@ extension HomeScreenModel {
         var result: [HomeFolderFormationGhost] = [
             HomeFolderFormationGhost(
                 item: target,
+                // The icon had shrunk to make room for the glass while the
+                // drop hovered over it; it carries on from exactly there.
                 startCenter: center,
-                startScale: side / max(metrics.iconSize, 1),
+                startScale: side / max(metrics.iconSize, 1) * HomeDesign.mergeIconScale,
                 endCenter: CGPoint(x: origin.x + targetRect.midX, y: origin.y + targetRect.midY),
-                endScale: max(Double(targetRect.width) / max(Double(metrics.iconSize), 1), 0.05)
+                endScale: max(Double(targetRect.width) / max(Double(metrics.iconSize), 1), 0.05),
+                showsGlass: true,
+                glassStartScale: HomeDesign.mergeTileScale,
+                glassEndScale: 1
             )
         ]
         for (offset, item) in drag.items.enumerated() {

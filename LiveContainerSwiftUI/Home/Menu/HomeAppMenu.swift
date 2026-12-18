@@ -36,27 +36,28 @@ struct HomeAppMenu: View {
         }
 
         // Arranged like zContainer 2.0's app menu (see the reference
-        // screenshots): open actions at the top; then a "More Options"
-        // submenu holding JIT/window/container/Home Screen/lock choices,
-        // beside App Settings; then Edit Home Screen and Remove App.
+        // screenshots): opening in a window and as a small window at the top,
+        // then a "More Options" submenu holding the JIT and split-screen opens
+        // with the container, Home Screen and lock choices, beside App
+        // Settings; then Edit Home Screen and Remove App.
         Section {
-            Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
-            if SharedModel.isPhone {
-                // An iPhone has no windows: an app with multitasking fills the
-                // screen, or a half of the split screen.
-                Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
-                    .disabled(!model.canOpenInSplitScreen(app))
-            }
+            Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
+            Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
+                .disabled(!model.canRunWithMultitasking(app))
         }
 
         Section {
             Menu {
+                Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
+                if SharedModel.isPhone {
+                    // An iPhone has no windows: an app with multitasking fills
+                    // the screen, or a half of the split screen.
+                    Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
+                        .disabled(!model.canOpenInSplitScreen(app))
+                }
                 // A 32-bit app always opens with JIT.
                 Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
                     .disabled(app.uiIs32bit)
-                Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
-                Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
-                    .disabled(!model.canRunWithMultitasking(app))
                 Divider()
                 Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
                 Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)

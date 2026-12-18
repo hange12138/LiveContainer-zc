@@ -63,4 +63,9 @@ struct HomeFolderFormationGhost: Identifiable, Equatable {
     let startScale: Double
     let endCenter: CGPoint
     let endScale: Double
+    /// The target icon also carries the glass the drop revealed around it,
+    /// which shrinks onto the new folder's tile with it.
+    var showsGlass = false
+    var glassStartScale: Double = 1
+    var glassEndScale: Double = 1
 }

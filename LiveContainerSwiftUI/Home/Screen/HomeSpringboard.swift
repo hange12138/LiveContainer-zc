@@ -169,15 +169,29 @@ private struct HomeFolderFormationGhostView: View {
     @State private var settled = false
 
     var body: some View {
-        HomeIconContent(item: ghost.item, app: app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
-            .frame(width: metrics.iconSize, height: metrics.iconSize)
-            .scaleEffect(settled ? ghost.endScale : ghost.startScale)
-            .position(settled ? ghost.endCenter : ghost.startCenter)
-            .shadow(color: .black.opacity(settled ? 0 : 0.16), radius: 10, y: 5)
-            .onAppear {
-                withAnimation(HomeDesign.drop) {
-                    settled = true
-                }
+        ZStack(alignment: .topLeading) {
+            // The glass folder the drop opened around the target icon
+            // shrinks onto the tile the finished folder takes, so the folder
+            // that appears is this one, settled — instead of the glass
+            // vanishing and a new folder appearing in its place.
+            if ghost.showsGlass {
+                Color.clear
+                    .frame(width: metrics.iconSize, height: metrics.iconSize)
+                    .homeFolderGlass(cornerRadius: metrics.iconCornerRadius)
+                    .scaleEffect(settled ? ghost.glassEndScale : ghost.glassStartScale)
+                    .position(settled ? ghost.endCenter : ghost.startCenter)
             }
+            HomeIconContent(item: ghost.item, app: app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
+                .frame(width: metrics.iconSize, height: metrics.iconSize)
+                .scaleEffect(settled ? ghost.endScale : ghost.startScale)
+                .position(settled ? ghost.endCenter : ghost.startCenter)
+                .shadow(color: .black.opacity(settled ? 0 : 0.16), radius: 10, y: 5)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            withAnimation(HomeDesign.drop) {
+                settled = true
+            }
+        }
     }
 }
