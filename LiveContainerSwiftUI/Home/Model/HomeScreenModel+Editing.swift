@@ -353,11 +353,32 @@ extension HomeScreenModel {
         // Only an armed hover (same rule as the Dock) makes a folder on drop.
         // A quick-release zone merged icons that were merely dropped nearby.
         if let mergeTarget = drag.mergeTarget, let slot = drag.preview.slot(of: mergeTarget) {
-            let destination = iconCenter(of: slot, in: drag.preview, metrics: metrics)
-            // The icons that joined go into the folder with it.
-            for extra in drag.extras {
-                drag.landing[extra] = destination
+            var destination = iconCenter(of: slot, in: drag.preview, metrics: metrics)
+            var dropScale = HomeDesign.intoFolderScale
+            // Going into a folder that already exists, every dragged icon
+            // flies into the place on that folder's tile where its mini icon
+            // will show (the next free place, a cluster slot for a wide, tall
+            // or large folder, and so on) and shrinks to that place's size,
+            // instead of fading at the folder's center.
+            if case .folder = mergeTarget {
+                let places = folderDropPlaces(into: mergeTarget, drag: drag, metrics: metrics)
+                if let first = places.first {
+                    destination = first.center
+                    dropScale = first.scale
+                }
+                for (offset, extra) in drag.extras.enumerated() {
+                    if offset + 1 < places.count {
+                        drag.landing[extra] = places[offset + 1].center
+                    } else {
+                        drag.landing[extra] = destination
+                    }
+                }
+            } else {
+                for extra in drag.extras {
+                    drag.landing[extra] = destination
+                }
             }
+            dropIntoFolderScale = dropScale
             self.drag = drag
             withAnimation(HomeDesign.drop) {
                 liftedIconCenter = destination
@@ -487,6 +508,7 @@ extension HomeScreenModel {
         drag = nil
         isDropping = false
         isDroppingIntoFolder = false
+        dropIntoFolderScale = HomeDesign.intoFolderScale
         if !isFolderShown {
             openFolderID = nil
         }
@@ -504,6 +526,63 @@ extension HomeScreenModel {
         // it guarantees the icon stays in the cell it just flew to instead of
         // being re-placed a second time and jumping.
         finishDrop(with: drag.preview)
+    }
+
+    /// Where each dragged icon should land and how big it should be as it
+    /// shrinks into an existing folder: the centers (in Home Screen space) and
+    /// scales of the places the folder tile shows for the icons being added,
+    /// in the order they go in.
+    private func folderDropPlaces(into folderItem: HomeItem, drag: HomeDrag,
+                                  metrics: HomeMetrics) -> [(center: CGPoint, scale: Double)] {
+        guard case .folder(let id) = folderItem, let folder = drag.preview.folders[id],
+              let slot = drag.preview.slot(of: folderItem) else {
+            return []
+        }
+        let shape = folder.resolvedShape
+        let style = folder.layoutStyle
+        let baseCount = folder.items.count(where: { !drag.items.contains($0) })
+        let finalCount = baseCount + drag.items.count
+        var tileSize = CGSize(width: metrics.iconSize, height: metrics.iconSize)
+        var tileOrigin = CGPoint.zero
+        switch slot {
+        case .page(let page, let index):
+            if shape != .icon, let frame = drag.preview.itemFrame(ofPage: page, index: index, on: metrics) {
+                tileSize = frame.size
+                tileOrigin = frame.origin
+            } else {
+                let center = drag.preview.center(ofPage: page, index: index, on: metrics)
+                tileSize = CGSize(width: metrics.iconSize, height: metrics.iconSize)
+                tileOrigin = CGPoint(x: center.x - metrics.iconSize / 2, y: center.y - metrics.iconSize / 2)
+            }
+        case .dock(let index):
+            let contents = dockContents(of: drag.preview)
+            let side = metrics.dockIconSize(contents)
+            let center = metrics.dockIconCenter(at: index, in: contents)
+            tileSize = CGSize(width: side, height: side)
+            tileOrigin = CGPoint(x: center.x - side / 2, y: center.y - side / 2)
+        case .folder:
+            return []
+        }
+        let places = HomeFolderPlaces(shape: shape, style: style, tileSize: tileSize)
+            .places(count: max(finalCount, 1))
+        guard !places.isEmpty else { return [] }
+        var result: [(center: CGPoint, scale: Double)] = []
+        for offset in 0..<drag.items.count {
+            let index = baseCount + offset
+            let rect: CGRect
+            if index < places.count {
+                rect = places[index].rect
+            } else if let overflow = HomeFolderPlaces(shape: shape, style: style, tileSize: tileSize)
+                .overflowRect(at: index, among: places) {
+                rect = overflow
+            } else {
+                rect = places[places.count - 1].rect
+            }
+            let center = CGPoint(x: tileOrigin.x + rect.midX, y: tileOrigin.y + rect.midY)
+            let scale = max(Double(rect.width) / max(Double(metrics.iconSize), 1), 0.05)
+            result.append((center, scale))
+        }
+        return result
     }
 
     /// Puts the dropped icon into the icon it was let go over: at the end of
@@ -553,6 +632,7 @@ extension HomeScreenModel {
         drag = nil
         isDropping = false
         isDroppingIntoFolder = false
+        dropIntoFolderScale = HomeDesign.intoFolderScale
         if !isFolderShown {
             openFolderID = nil
         }

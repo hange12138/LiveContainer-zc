@@ -53,9 +53,10 @@ extension HomeScreenModel {
             // riding when the next shape came: that was what made a fast drag
             // stutter. The longer spring is left to the settle at the end.
             var preview = layout
+            let oldGrid = layout.grid(forPage: page, on: metrics)
             preview.folders[id]?.shape = resize.shape
             preview.folders[id]?.isLarge = resize.shape.isLarge
-            preview.respill(keeping: item)
+            preview.reflowKeepingPlaces(keeping: item, from: oldGrid, onPage: page, on: metrics)
             withAnimation(HomeWidgetDesign.folderResizeTracking) {
                 folderResizePreview = preview
             }
@@ -74,9 +75,16 @@ extension HomeScreenModel {
         // the folder keeps the place it was picked up at rather than wherever
         // the preview had pushed it.
         var settled = layout
-        settled.folders[id]?.shape = resize.shape
-        settled.folders[id]?.isLarge = resize.shape.isLarge
-        settled.respill(keeping: item)
+        if let metrics, case .page(let page, _)? = layout.slot(of: item) {
+            let oldGrid = layout.grid(forPage: page, on: metrics)
+            settled.folders[id]?.shape = resize.shape
+            settled.folders[id]?.isLarge = resize.shape.isLarge
+            settled.reflowKeepingPlaces(keeping: item, from: oldGrid, onPage: page, on: metrics)
+        } else {
+            settled.folders[id]?.shape = resize.shape
+            settled.folders[id]?.isLarge = resize.shape.isLarge
+            settled.respill(keeping: item)
+        }
         // The tile finishes the move it was making, in the same breath the
         // icons take its new places, and only then is the resize let go of, so
         // nothing jumps back to an old shape on the way.

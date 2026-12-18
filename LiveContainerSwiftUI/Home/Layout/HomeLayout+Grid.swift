@@ -217,6 +217,40 @@ extension HomeLayout {
         return nil
     }
 
+    /// Rebuilds `page` after a folder's shape changed (grow or shrink) while
+    /// keeping every other real item at the place it already showed on screen.
+    /// Gaps are re-inserted with blank spacers so shrinking a large folder
+    /// back into its icon restores the gaps it had swallowed instead of
+    /// pulling a bottom-row icon up into a gap under the folder. Any item
+    /// whose old place is now covered by the folder lands at the next free
+    /// place, and `respill(keeping:)` sends whatever no longer fits to the
+    /// next page, never the folder being resized.
+    mutating func reflowKeepingPlaces(keeping kept: HomeItem, from oldGrid: HomePageGrid,
+                                      onPage page: Int, on metrics: HomeMetrics) {
+        guard page >= 0, page < pages.count else { return }
+        let items = pages[page]
+        var entries: [(item: HomeItem, place: Int)] = []
+        for (index, item) in items.enumerated() where !item.isBlank {
+            let origin: Int
+            if index < oldGrid.origins.count, let existing = oldGrid.origins[index] {
+                origin = existing
+            } else {
+                // An item the old grid couldn't place stays after those that
+                // were placed, never dropped from the page.
+                origin = entries.last?.place ?? 0
+            }
+            entries.append((item, origin))
+        }
+        entries.sort { $0.place < $1.place }
+        var built: [HomeItem] = []
+        for entry in entries {
+            built = padded(built, to: entry.place, landing: entry.item, onPage: page, of: self, on: metrics)
+            built.append(entry.item)
+        }
+        pages[page] = built
+        respill(keeping: kept)
+    }
+
     /// `items` with empty places after them until the icon that comes next
     /// would land at `place` or past it, on the page `layout` lays out.
     private func padded(_ items: [HomeItem], to place: Int, landing item: HomeItem, onPage page: Int,

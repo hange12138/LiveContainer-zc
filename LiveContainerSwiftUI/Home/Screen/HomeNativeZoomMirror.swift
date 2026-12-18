@@ -288,6 +288,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
+    /// The point reported to the native pinch-dismiss interaction while the
+    /// edge swipe is driving it: the far side of the screen from the edge
+    /// being pulled from, so the whole screen shrinks toward the direction
+    /// the finger is travelling (left→right swipe shrinks and drifts right,
+    /// right→left shrinks and drifts left) instead of collapsing around the
+    /// finger/center. Not all the way at the opposite edge: pinning the very
+    /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
+    /// little too while the near side leads.
+    private var reportedPoint: CGPoint = .zero
+    private let spanFraction: CGFloat = 0.68
+    private let legacySpanFraction: CGFloat = 0.48
+    private let anchorFraction: CGFloat = 0.78
     private var hasLocation = false
     private var startTimestamp: TimeInterval = 0
     private var startEdge: Edge?
@@ -336,6 +348,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             return
         }
         latestPoint = point
+        reportedPoint = point
         hasLocation = true
         if touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
             abandonBeforeDriving()
@@ -362,6 +375,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         trackedTouch = touch
         startPoint = point
         startTimestamp = touch.timestamp
+        let startWidth = max(window.bounds.width, 320)
+        let anchorX = startEdge == .left ? startWidth * anchorFraction : startWidth * (1 - anchorFraction)
+        reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
         currentScale = 1
@@ -411,8 +427,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
-        let span = width * 0.48
+        let span = width * spanFraction
         currentScale = max(0.02, 1 - travel / span)
+        // Keep the anchor on the opposite side while the shrink follows the
+        // finger vertically, so the screen travels toward the swipe direction.
+        let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
+        reportedPoint = CGPoint(x: anchorX, y: point.y)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
             currentVelocity = -(speed / span)
@@ -437,16 +457,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
             // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
             if let window {
-                let span = max(window.bounds.width, 320) * 0.48
-                let travel = abs(latestPoint.x - startPoint.x)
-                let progress = travel / span
+                let width = max(window.bounds.width, 320)
+                let progress = abs(latestPoint.x - startPoint.x) / (width * legacySpanFraction)
                 if progress >= 0.26 {
-                    let minimumVelocity: CGFloat = progress >= 0.42 ? 4.6 : 3.2
+                    let velocityScale = legacySpanFraction / spanFraction
+                    let minimumVelocity: CGFloat = (progress >= 0.42 ? 4.6 : 3.2) * velocityScale
                     if currentVelocity > -minimumVelocity {
                         currentVelocity = -minimumVelocity
                     }
                 }
             }
+            // On release the completion animation starts from where the finger
+            // let go, as it did with the finger-following location, so the
+            // return to the icon stays natural.
+            reportedPoint = latestPoint
             state = .ended
         }
         clearTracking()
@@ -513,14 +537,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // 松手后系统收尾动画仍会读取这个位置来决定图标落点，结束后清掉
         // 就会退回 super（0,0 左上角），让缩回图标的动画变得很别扭。
         guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
-        guard let view, view !== window else { return latestPoint }
-        return window.convert(latestPoint, to: view)
+        guard let view, view !== window else { return reportedPoint }
+        return window.convert(reportedPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
         guard hasLocation, let window else { return super.location(in: view) }
-        guard let view, view !== window else { return latestPoint }
-        return window.convert(latestPoint, to: view)
+        guard let view, view !== window else { return reportedPoint }
+        return window.convert(reportedPoint, to: view)
     }
 }
 

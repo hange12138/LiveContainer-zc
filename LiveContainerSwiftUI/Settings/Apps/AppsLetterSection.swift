@@ -29,7 +29,13 @@ struct AppsLetterSection: Identifiable {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = query.isEmpty ? apps : apps.filter { $0.displayName.localizedStandardContains(query) }
         let sorted = shown.sorted { first, second in
-            first.displayName.localizedStandardCompare(second.displayName) == .orderedAscending
+            let left = latinKey(for: first.displayName)
+            let right = latinKey(for: second.displayName)
+            let order = left.localizedStandardCompare(right)
+            if order != .orderedSame {
+                return order == .orderedAscending
+            }
+            return first.displayName.localizedStandardCompare(second.displayName) == .orderedAscending
         }
 
         var grouped: [String: [LCAppModel]] = [:]
@@ -48,14 +54,21 @@ struct AppsLetterSection: Identifiable {
 
     /// The section a name goes in: its first letter without accents, in
     /// capitals, or "#".
+    /// The name in Latin letters with accents and tone marks folded away, so
+    /// a Chinese name starts with its pinyin initial ("微信" -> "weixin" -> W)
+    /// just as an accented European name starts with its plain letter.
+    private static func latinKey(for name: String) -> String {
+        let latin = name.applyingTransform(.toLatin, reverse: false) ?? name
+        return latin
+            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+            .lowercased()
+    }
+
     private static func title(for name: String) -> String {
-        guard let first = name.first else {
+        guard let first = latinKey(for: name).first else {
             return otherTitle
         }
-        // Capitals can be longer than the letter, as "ß" becomes "SS".
-        let capitals = String(first)
-            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
-            .uppercased()
+        let capitals = String(first).uppercased()
         guard let scalar = capitals.unicodeScalars.first, ("A"..."Z").contains(scalar) else {
             return otherTitle
         }

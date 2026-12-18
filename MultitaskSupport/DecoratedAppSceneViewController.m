@@ -260,6 +260,10 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) UITapGestureRecognizer *lightsTapGesture;
 @property(nonatomic) NSArray<UIButton *> *trafficButtons;
 @property(nonatomic) NSArray<UIView *> *trafficDots;
+/// The iPad-style glyphs inside the enlarged red/yellow/green buttons
+/// (xmark / minus / diagonal expand arrows). Hidden while the capsule is
+/// closed, they show only when the controls are expanded.
+@property(nonatomic) NSArray<UIImageView *> *trafficGlyphs;
 @property(nonatomic) BOOL lightsExpanded;
 /// Counts timed collapses/hides, so only the latest one's timer
 /// acts; any interaction with the controls cancels the pending one
@@ -520,6 +524,8 @@ static CGFloat LCSplitRatio = 0.5;
     NSArray<NSString *> *lightLabels = @[@"Close", @"Minimize", @"Full Screen"];
     NSMutableArray<UIButton *> *trafficButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *trafficDots = [NSMutableArray array];
+    NSMutableArray<UIImageView *> *trafficGlyphs = [NSMutableArray array];
+    NSArray<NSString *> *glyphSymbols = @[@"xmark", @"minus", @"arrow.up.left.and.arrow.down.right"];
     for (NSInteger index = 0; index < 3; index++) {
         SEL action = index == 0 ? @selector(closeWindow) : index == 1 ? @selector(minimizeWindow) : @selector(maximizeWindow);
         UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:action];
@@ -533,12 +539,27 @@ static CGFloat LCSplitRatio = 0.5;
         // Closed, the capsule as a whole takes the tap that opens
         // it; the buttons only take taps open.
         button.userInteractionEnabled = NO;
+        // iPadOS-style glyph inside the dot: shown only in the
+        // enlarged 18pt controls. Added after the dot so the
+        // dot stays button.subviews.firstObject.
+        UIImage *symbol = [UIImage systemImageNamed:glyphSymbols[index]
+                                 withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:8.5
+                                                                                                     weight:UIImageSymbolWeightBold]];
+        UIImageView *glyph = [[UIImageView alloc] initWithImage:symbol];
+        glyph.contentMode = UIViewContentModeScaleAspectFit;
+        glyph.tintColor = [UIColor colorWithWhite:0 alpha:0.78];
+        glyph.userInteractionEnabled = NO;
+        glyph.alpha = 0;
+        glyph.hidden = YES;
+        [button addSubview:glyph];
         [lightsView addSubview:button];
         [trafficButtons addObject:button];
         [trafficDots addObject:button.subviews.firstObject];
+        [trafficGlyphs addObject:glyph];
     }
     self.trafficButtons = trafficButtons;
     self.trafficDots = trafficDots;
+    self.trafficGlyphs = trafficGlyphs;
     lightsView.buttons = trafficButtons;
     lightsView.accessibilityLabel = @"Window Controls";
     UITapGestureRecognizer *lightsTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(lightsCapsuleTapped)];
@@ -919,6 +940,20 @@ static CGFloat LCSplitRatio = 0.5;
             }
             dot.backgroundColor = colors[index];
             dot.layer.cornerRadius = dotSide / 2;
+            if (index < (NSInteger)self.trafficGlyphs.count) {
+                UIImageView *glyph = self.trafficGlyphs[index];
+                if (expanded) {
+                    CGFloat glyphSide = 9.5;
+                    glyph.hidden = NO;
+                    glyph.alpha = 0.78;
+                    glyph.frame = CGRectMake(CGRectGetMidX(dot.frame) - glyphSide / 2,
+                                             CGRectGetMidY(dot.frame) - glyphSide / 2,
+                                             glyphSide, glyphSide);
+                } else {
+                    glyph.alpha = 0;
+                    glyph.hidden = YES;
+                }
+            }
         }
     };
     if (!animated || UIAccessibilityIsReduceMotionEnabled()) {

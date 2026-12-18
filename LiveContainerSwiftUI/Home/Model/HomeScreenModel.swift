@@ -67,6 +67,10 @@ final class HomeScreenModel {
     /// Whether the dragged icon has been let go over another icon and is
     /// shrinking into the folder it makes or joins there.
     var isDroppingIntoFolder = false
+    /// How small a dropped icon gets as it shrinks into the folder place it
+    /// is going to: the size of that place on the folder's tile over an
+    /// icon's size, so it lands exactly on the spot the mini icon appears.
+    var dropIntoFolderScale: Double = HomeDesign.intoFolderScale
     @ObservationIgnored var pendingMerge: HomeItem?
     @ObservationIgnored var mergeTask: Task<Void, Never>?
     @ObservationIgnored var folderLeaveTask: Task<Void, Never>?

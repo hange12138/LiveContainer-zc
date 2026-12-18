@@ -55,9 +55,11 @@ struct HomeLiftedIconCopy: View {
         .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
         .scaleEffect(scale(isUp: isUp, slot: slot), anchor: iconCenter)
         .rotationEffect(.degrees(isStacked ? tilt : 0), anchor: iconCenter)
-        // Into a folder, it shrinks away into the folder's icon; deep in a
-        // stack, it hides under the ones above.
-        .opacity(model.isDroppingIntoFolder ? 0 : isStacked ? (stackDepth < HomeDesign.stackTilts.count ? HomeDesign.stackOpacity : 0) : 1)
+        // Into a folder, it stays visible as it shrinks onto the exact place
+        // its mini icon will take; deep in a stack, it hides under the ones
+        // above. On the drop's completion the folder draws that mini icon in
+        // the same spot, so the hand-off has no fade.
+        .opacity(isStacked ? (stackDepth < HomeDesign.stackTilts.count ? HomeDesign.stackOpacity : 0) : 1)
         .shadow(
             color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
             radius: HomeDesign.liftedShadowRadius,
@@ -90,7 +92,7 @@ struct HomeLiftedIconCopy: View {
         if isUp {
             HomeDesign.liftedScale
         } else if model.isDroppingIntoFolder {
-            HomeDesign.intoFolderScale
+            model.dropIntoFolderScale
         } else {
             scale(in: slot)
         }
