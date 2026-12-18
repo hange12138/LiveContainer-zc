@@ -59,7 +59,9 @@ struct HomeLiftedIconCopy: View {
         // its mini icon will take; deep in a stack, it hides under the ones
         // above. On the drop's completion the folder draws that mini icon in
         // the same spot, so the hand-off has no fade.
-        .opacity(isStacked ? (stackDepth < HomeDesign.stackTilts.count ? HomeDesign.stackOpacity : 0) : 1)
+        .opacity(model.folderFormationGhosts.isEmpty
+            ? (isStacked ? (stackDepth < HomeDesign.stackTilts.count ? HomeDesign.stackOpacity : 0) : 1)
+            : 0)
         .shadow(
             color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
             radius: HomeDesign.liftedShadowRadius,

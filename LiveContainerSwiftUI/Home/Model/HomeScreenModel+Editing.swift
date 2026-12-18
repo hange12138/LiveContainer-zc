@@ -353,6 +353,27 @@ extension HomeScreenModel {
         // Only an armed hover (same rule as the Dock) makes a folder on drop.
         // A quick-release zone merged icons that were merely dropped nearby.
         if let mergeTarget = drag.mergeTarget, let slot = drag.preview.slot(of: mergeTarget) {
+            // Forming a brand-new folder from one icon dropped onto another:
+            // the target icon and the dropped icon both shrink into the first
+            // and second places of the new folder's icon, without the folder
+            // opening. Ghosts animate them and hide the real cells meanwhile.
+            if case .folder = mergeTarget {} else {
+                let ghosts = newFolderFormationGhosts(target: mergeTarget, drag: drag, metrics: metrics)
+                if !ghosts.isEmpty {
+                    self.drag = drag
+                    folderFormationGhosts = ghosts
+                    isDropping = true
+                    isDroppingIntoFolder = true
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .milliseconds(400))
+                        guard let self, self.isDropping,
+                              self.drag?.mergeTarget == mergeTarget,
+                              !self.folderFormationGhosts.isEmpty else { return }
+                        self.commitMerge()
+                    }
+                    return
+                }
+            }
             var destination = iconCenter(of: slot, in: drag.preview, metrics: metrics)
             var dropScale = HomeDesign.intoFolderScale
             // Going into a folder that already exists, every dragged icon
@@ -509,6 +530,7 @@ extension HomeScreenModel {
         isDropping = false
         isDroppingIntoFolder = false
         dropIntoFolderScale = HomeDesign.intoFolderScale
+        folderFormationGhosts = []
         if !isFolderShown {
             openFolderID = nil
         }
@@ -526,6 +548,52 @@ extension HomeScreenModel {
         // it guarantees the icon stays in the cell it just flew to instead of
         // being re-placed a second time and jumping.
         finishDrop(with: drag.preview)
+    }
+
+    /// The ghosts for first forming a folder from `target` and the icons in
+    /// `drag`: the target icon goes to the first place of the new icon-sized
+    /// folder tile, the dropped icon to the second, any others after them.
+    private func newFolderFormationGhosts(target: HomeItem, drag: HomeDrag,
+                                          metrics: HomeMetrics) -> [HomeFolderFormationGhost] {
+        guard let slot = drag.preview.slot(of: target) else { return [] }
+        let center = iconCenter(of: slot, in: drag.preview, metrics: metrics)
+        let side: Double
+        switch slot {
+        case .dock:
+            side = metrics.dockIconSize(dockContents(of: drag.preview))
+        case .page, .folder:
+            side = metrics.iconSize
+        }
+        let tileSize = CGSize(width: side, height: side)
+        let origin = CGPoint(x: center.x - side / 2, y: center.y - side / 2)
+        let total = 2 + drag.extras.count
+        let places = HomeFolderPlaces(shape: .icon, style: .four, tileSize: tileSize).places(count: total)
+        guard places.count >= 2 else { return [] }
+        func rect(at index: Int) -> CGRect {
+            if index < places.count { return places[index].rect }
+            return places[places.count - 1].rect
+        }
+        let targetRect = rect(at: 0)
+        var result: [HomeFolderFormationGhost] = [
+            HomeFolderFormationGhost(
+                item: target,
+                startCenter: center,
+                startScale: side / max(metrics.iconSize, 1),
+                endCenter: CGPoint(x: origin.x + targetRect.midX, y: origin.y + targetRect.midY),
+                endScale: max(Double(targetRect.width) / max(Double(metrics.iconSize), 1), 0.05)
+            )
+        ]
+        for (offset, item) in drag.items.enumerated() {
+            let rect = rect(at: 1 + offset)
+            result.append(HomeFolderFormationGhost(
+                item: item,
+                startCenter: liftedIconCenter,
+                startScale: HomeDesign.liftedScale,
+                endCenter: CGPoint(x: origin.x + rect.midX, y: origin.y + rect.midY),
+                endScale: max(Double(rect.width) / max(Double(metrics.iconSize), 1), 0.05)
+            ))
+        }
+        return result
     }
 
     /// Where each dragged icon should land and how big it should be as it
@@ -594,14 +662,12 @@ extension HomeScreenModel {
             return
         }
         var merged = layout
-        var newFolder: String?
         let folder: String
         if case .folder(let id) = target {
             merged.remove(drag.item)
             merged.insert(drag.item, at: .folder(id, index: .max))
             folder = id
         } else if case .folder(let id)? = merged.makeFolder(of: target, adding: drag.item, named: HomeFolder.defaultName) {
-            newFolder = id
             folder = id
         } else {
             commitDrop()
@@ -611,10 +677,10 @@ extension HomeScreenModel {
             merged.remove(extra)
             merged.insert(extra, at: .folder(folder, index: .max))
         }
+        // A newly formed folder stays on the page as an icon (it does not
+        // open): the two icons shrink into its first two places and hand over
+        // to its mini icons.
         finishDrop(with: merged)
-        if let newFolder {
-            openFolder(newFolder)
-        }
     }
 
     /// Saves the layout a drop leaves, without the folders and pages it left
@@ -633,6 +699,7 @@ extension HomeScreenModel {
         isDropping = false
         isDroppingIntoFolder = false
         dropIntoFolderScale = HomeDesign.intoFolderScale
+        folderFormationGhosts = []
         if !isFolderShown {
             openFolderID = nil
         }

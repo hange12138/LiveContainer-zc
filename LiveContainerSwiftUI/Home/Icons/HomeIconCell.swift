@@ -73,6 +73,7 @@ struct HomeIconCell: View {
 
     private var icon: some View {
         let isMergeTarget = !isRecent && model.drag?.mergeTarget == item
+        let isFormingGhost = model.folderFormationGhosts.contains { $0.item == item }
 
         return Button(action: open) {
             HomeIconContent(
@@ -167,16 +168,17 @@ struct HomeIconCell: View {
         .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor)
         // An open folder's icon hides, but its desktop name stays put; the
         // folder's tile only hides its own artwork in HomeFolderIcon.
-        .opacity(isLifted ? 0 : 1)
+        .opacity(isLifted || isFormingGhost ? 0 : 1)
         // HomeLiftedIcon's copy takes the icon's place in the same spot and
         // look, and an open folder's view zooms out of its icon and back into
         // it, so the icon hides and comes back at once, with no fade.
         .animation(nil, value: isLifted)
+        .animation(nil, value: isFormingGhost)
         .animation(nil, value: isOpenFolder)
         .onDisappear {
             if isHeld { model.iconReleased(item) }
         }
-        .accessibilityHidden(isLifted)
+        .accessibilityHidden(isLifted || isFormingGhost)
     }
 
     /// The icon's name, which VoiceOver reads even in the dock, where it

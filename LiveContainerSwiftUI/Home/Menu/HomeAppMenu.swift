@@ -35,9 +35,10 @@ struct HomeAppMenu: View {
             .pickerStyle(.menu)
         }
 
-        // Arranged like zContainer 2.0's app menu: open actions first, then
-        // multitasking and App Settings, then organizing (lock, edit, remove),
-        // then the JIT/window options, and finally moving the icon.
+        // Arranged like zContainer 2.0's app menu (see the reference
+        // screenshots): open actions at the top; then a "More Options"
+        // submenu holding JIT/window/container/Home Screen/lock choices,
+        // beside App Settings; then Edit Home Screen and Remove App.
         Section {
             Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
             if SharedModel.isPhone {
@@ -49,36 +50,31 @@ struct HomeAppMenu: View {
         }
 
         Section {
-            if SharedModel.isPhone {
-                Toggle("zc.home.openWithMultitasking".loc, systemImage: "square.on.square", isOn: $app.opensInWindow)
+            Menu {
+                // A 32-bit app always opens with JIT.
+                Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
+                    .disabled(app.uiIs32bit)
+                Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
+                Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
+                    .disabled(!model.canRunWithMultitasking(app))
+                Divider()
+                Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
+                Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
+                Divider()
+                HomeLockMenu(app: app)
+            } label: {
+                Label("zc.home.moreOptions".loc, systemImage: "slider.horizontal.3")
             }
             Button("zc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
         }
 
         Section {
-            HomeLockMenu(app: app)
             if showsEditHomeScreen {
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
             }
             if !app.uiIsShared {
                 Button("zc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)
             }
-        }
-
-        Section {
-            // A 32-bit app always opens with JIT.
-            Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
-                .disabled(app.uiIs32bit)
-            if !SharedModel.isPhone {
-                Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
-            }
-            Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
-                .disabled(!model.canRunWithMultitasking(app))
-        }
-
-        Section {
-            Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
-            Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
         }
     }
 

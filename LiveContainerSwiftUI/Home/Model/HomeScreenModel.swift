@@ -71,6 +71,10 @@ final class HomeScreenModel {
     /// is going to: the size of that place on the folder's tile over an
     /// icon's size, so it lands exactly on the spot the mini icon appears.
     var dropIntoFolderScale: Double = HomeDesign.intoFolderScale
+    /// While a new folder is forming from a drop onto another icon: the
+    /// target icon and all dropped icons flying from full size into their
+    /// slots on the new folder's tile. Empty at every other time.
+    var folderFormationGhosts: [HomeFolderFormationGhost] = []
     @ObservationIgnored var pendingMerge: HomeItem?
     @ObservationIgnored var mergeTask: Task<Void, Never>?
     @ObservationIgnored var folderLeaveTask: Task<Void, Never>?

@@ -52,3 +52,15 @@ struct HomeDrag: Equatable {
         items.contains(where: \.isFolder)
     }
 }
+
+
+/// One icon shown flying from its full-size place into a new folder's mini
+/// slot while a folder is first formed by dropping one icon onto another.
+struct HomeFolderFormationGhost: Identifiable, Equatable {
+    var id: String { item.id }
+    let item: HomeItem
+    let startCenter: CGPoint
+    let startScale: Double
+    let endCenter: CGPoint
+    let endScale: Double
+}

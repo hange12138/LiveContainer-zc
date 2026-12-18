@@ -297,7 +297,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
     /// little too while the near side leads.
     private var reportedPoint: CGPoint = .zero
-    private let spanFraction: CGFloat = 0.68
+    /// Back to the original 0.48-screen shrink travel: 0.68 was so slow the
+    /// window shrank away before the finger had travelled. The opposite-side
+    /// anchor below keeps the shrink drifting in the swipe direction.
+    private let spanFraction: CGFloat = 0.48
     private let legacySpanFraction: CGFloat = 0.48
     private let anchorFraction: CGFloat = 0.78
     private var hasLocation = false

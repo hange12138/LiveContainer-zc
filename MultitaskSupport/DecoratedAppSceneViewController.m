@@ -365,6 +365,9 @@ static CGFloat LCSplitRatio = 0.5;
 /// coordinates, so each move applies its own delta.
 @property(nonatomic) CGPoint lastResizeLocation;
 - (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action;
+- (void)trafficLightButtonTapped:(UIButton *)sender;
+- (void)bounceTrafficLightAtIndex:(NSInteger)index;
+- (void)performTrafficLightActionAtIndex:(NSInteger)index;
 - (void)layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
 - (void)updateLightsVisibility;
@@ -527,8 +530,8 @@ static CGFloat LCSplitRatio = 0.5;
     NSMutableArray<UIImageView *> *trafficGlyphs = [NSMutableArray array];
     NSArray<NSString *> *glyphSymbols = @[@"xmark", @"minus", @"arrow.up.left.and.arrow.down.right"];
     for (NSInteger index = 0; index < 3; index++) {
-        SEL action = index == 0 ? @selector(closeWindow) : index == 1 ? @selector(minimizeWindow) : @selector(maximizeWindow);
-        UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:action];
+        UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:@selector(trafficLightButtonTapped:)];
+        button.tag = index;
         if (index == 2) {
             // Green: the wider right slop, so a finger
             // overshooting the capsule's right end still
@@ -798,6 +801,79 @@ static CGFloat LCSplitRatio = 0.5;
     [button addSubview:dot];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
+}
+
+// A tap on an expanded control gives that colour's dot (and the glyph
+// inside it) an iPad-style rubbery pop before the action runs, so red
+// closing or yellow minimizing still shows the press.
+- (void)trafficLightButtonTapped:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    if (index < 0 || index >= (NSInteger)self.trafficButtons.count) {
+        index = [self.trafficButtons indexOfObject:sender];
+    }
+    if (index == NSNotFound) return;
+    if (!self.lightsExpanded) return;
+    // Ignore another tap while this one is popping and about to run.
+    for (UIButton *button in self.trafficButtons) {
+        button.userInteractionEnabled = NO;
+    }
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        [self performTrafficLightActionAtIndex:index];
+        if (self.lightsExpanded) {
+            for (UIButton *button in self.trafficButtons) {
+                button.userInteractionEnabled = YES;
+            }
+        }
+        return;
+    }
+    [self bounceTrafficLightAtIndex:index];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf performTrafficLightActionAtIndex:index];
+        if (strongSelf.lightsExpanded) {
+            for (UIButton *button in strongSelf.trafficButtons) {
+                button.userInteractionEnabled = YES;
+            }
+        }
+    });
+}
+
+- (void)bounceTrafficLightAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)self.trafficDots.count) return;
+    UIView *dot = self.trafficDots[index];
+    CAKeyframeAnimation *pop = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    // Swell quickly, overshoot smaller than rest, rebound past rest,
+    // then settle: the q弹 feel of iPadOS's window controls.
+    pop.values = @[@1.0, @1.34, @0.90, @1.08, @1.0];
+    pop.keyTimes = @[@0.0, @0.26, @0.50, @0.74, @1.0];
+    pop.duration = 0.42;
+    pop.timingFunctions = @[
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]
+    ];
+    [dot.layer removeAnimationForKey:@"lcTrafficPop"];
+    [dot.layer addAnimation:[pop copy] forKey:@"lcTrafficPop"];
+    if (index < (NSInteger)self.trafficGlyphs.count) {
+        UIImageView *glyph = self.trafficGlyphs[index];
+        if (!glyph.hidden) {
+            [glyph.layer removeAnimationForKey:@"lcTrafficPop"];
+            [glyph.layer addAnimation:[pop copy] forKey:@"lcTrafficPop"];
+        }
+    }
+}
+
+- (void)performTrafficLightActionAtIndex:(NSInteger)index {
+    if (index == 0) {
+        [self closeWindow];
+    } else if (index == 1) {
+        [self minimizeWindow];
+    } else if (index == 2) {
+        [self maximizeWindow];
+    }
 }
 
 // Places the capsule and lays its dots out for the closed or open

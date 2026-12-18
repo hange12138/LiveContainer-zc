@@ -36363,6 +36363,24 @@
         }
       }
     },
+    "zc.home.moreOptions": {
+      "comment": "Home Screen app icon menu: submenu holding the less-used open options, container, Home Screen and lock actions.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Options"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多功能"
+          }
+        }
+      }
+    },
     "zc.home.openInNewContainer": {
       "comment": "Home Screen icon menu: makes a new container for the app and opens the app in it.",
       "extractionState": "manual",
