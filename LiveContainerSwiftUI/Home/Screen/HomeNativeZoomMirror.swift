@@ -19,7 +19,9 @@ final class HomeNativeZoomMirror {
     private weak var nativeLeftEdgePan: UIGestureRecognizer?
     private weak var presentedController: UIViewController?
     private var retries: [DispatchWorkItem] = []
+    private var leftPanSuppression: [DispatchWorkItem] = []
     private var isInstalledFlag = false
+    private let gestureDelegate = EdgePinchGestureDelegate()
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
@@ -27,6 +29,9 @@ final class HomeNativeZoomMirror {
         if window !== installedWindow { remove() }
         self.presentedController = presentedController
 
+        // 系统左缘 pan 可能比捏合驱动晚装上，也可能被系统重新启用，
+        // 在呈现后的几秒内持续压住它，避免左缘两个手势互相抢导致松手回弹。
+        scheduleLeftPanSuppression(in: window)
         // 系统的关闭交互在呈现动画结束后才装上，按多个时间点重试。
         attempt(in: window)
         if isInstalledFlag { return true }
@@ -55,11 +60,12 @@ final class HomeNativeZoomMirror {
         guard !pairs.isEmpty else { return }
 
         // 左缘系统 pan 与我们的左缘触发二选一，避免它抢走左缘手势。
-        disableNativeLeftEdgePan(in: window)
+        Self.disableNativeLeftEdgePans(in: window)
 
         let gesture = EdgePinchDismissDriver(target: nil, action: nil)
         gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
+        gesture.delegate = gestureDelegate
         gesture.driverWindow = window
         for pair in pairs {
             gesture.addTarget(pair.target, action: pair.action)
@@ -69,16 +75,13 @@ final class HomeNativeZoomMirror {
         installedWindow = window
         isInstalledFlag = true
 
-        // 系统也可能在呈现动画结束后才装上左缘 pan，稍后再关一次。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak window] in
-            guard let self, let window else { return }
-            self.disableNativeLeftEdgePan(in: window)
-        }
     }
 
     func remove() {
         retries.forEach { $0.cancel() }
         retries.removeAll()
+        leftPanSuppression.forEach { $0.cancel() }
+        leftPanSuppression.removeAll()
         if let driver { driver.view?.removeGestureRecognizer(driver) }
         driver = nil
         nativeLeftEdgePan?.isEnabled = true
@@ -92,7 +95,7 @@ final class HomeNativeZoomMirror {
 
     // MARK: 查找系统的关闭驱动
 
-    private func allRecognizers(in window: UIWindow) -> [UIGestureRecognizer] {
+    private static func allRecognizers(in window: UIWindow) -> [UIGestureRecognizer] {
         var roots: [UIView] = [window]
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
@@ -107,7 +110,7 @@ final class HomeNativeZoomMirror {
         return result
     }
 
-    private func collect(in view: UIView, into result: inout [UIGestureRecognizer]) {
+    private static func collect(in view: UIView, into result: inout [UIGestureRecognizer]) {
         if let recognizers = view.gestureRecognizers {
             for recognizer in recognizers where !result.contains(where: { $0 === recognizer }) {
                 result.append(recognizer)
@@ -121,7 +124,7 @@ final class HomeNativeZoomMirror {
     /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，
     /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
     private func findPinchDismiss(in window: UIWindow) -> UIGestureRecognizer? {
-        for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
+        for recognizer in Self.allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             let pairs = Self.targetPairs(of: recognizer)
             let className = NSStringFromClass(type(of: recognizer)).lowercased()
             let matches = pairs.contains { pair in
@@ -133,7 +136,7 @@ final class HomeNativeZoomMirror {
             }
             if matches { return recognizer }
         }
-        for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
+        for recognizer in Self.allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             if let pinch = recognizer as? UIPinchGestureRecognizer, !Self.targetPairs(of: pinch).isEmpty {
                 return pinch
             }
@@ -142,14 +145,14 @@ final class HomeNativeZoomMirror {
     }
 
     /// 原生左缘关闭 pan：`_UIParallaxTransitionPanGestureRecognizer` → `_UIEdgePanDismissSubInteraction.handlePan:`。
-    private func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
+    private static func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
         for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             if let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
                edge.edges.contains(.left),
-               !Self.targetPairs(of: edge).isEmpty {
+               !targetPairs(of: edge).isEmpty {
                 return edge
             }
-            let pairs = Self.targetPairs(of: recognizer)
+            let pairs = targetPairs(of: recognizer)
             let className = NSStringFromClass(type(of: recognizer)).lowercased()
             let matches = pairs.contains { pair in
                 let selector = NSStringFromSelector(pair.action).lowercased()
@@ -162,10 +165,27 @@ final class HomeNativeZoomMirror {
         return nil
     }
 
-    private func disableNativeLeftEdgePan(in window: UIWindow) {
-        guard let pan = findNativeLeftEdgePan(in: window) else { return }
-        nativeLeftEdgePan = pan
-        pan.isEnabled = false
+    static func disableNativeLeftEdgePans(in window: UIWindow) {
+        if let pan = findNativeLeftEdgePan(in: window) {
+            if pan.isEnabled { pan.isEnabled = false }
+        }
+    }
+
+    private func scheduleLeftPanSuppression(in window: UIWindow) {
+        leftPanSuppression.forEach { $0.cancel() }
+        leftPanSuppression.removeAll()
+        for delay in [0.15, 0.4, 0.8, 1.3, 2.0, 3.0, 4.5] {
+            var work: DispatchWorkItem?
+            work = DispatchWorkItem { [weak self, weak window] in
+                guard let self, let window else { return }
+                if let work { self.leftPanSuppression.removeAll { $0 === work } }
+                Self.disableNativeLeftEdgePans(in: window)
+            }
+            if let work {
+                leftPanSuppression.append(work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+        }
     }
 
     /// 左缘在导航子页面里应优先返回上一页，不抢系统的交互返回。
@@ -270,6 +290,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let edgeWidth: CGFloat = 34
         if point.x <= edgeWidth {
             if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
+            // 左缘手指刚落下就再压一次系统左缘 pan，防止它晚到抢手势。
+            HomeNativeZoomMirror.disableNativeLeftEdgePans(in: window)
             startEdge = .left
         } else if point.x >= width - edgeWidth {
             startEdge = .right
@@ -390,6 +412,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         guard let window else { return super.location(in: view) }
         guard let view, view !== window else { return latestPoint }
         return window.convert(latestPoint, to: view)
+    }
+}
+
+/// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹。
+private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
     }
 }
 

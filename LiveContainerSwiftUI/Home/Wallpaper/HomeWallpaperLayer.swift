@@ -21,9 +21,7 @@ final class HomeWallpaperLayer {
     static let shared = HomeWallpaperLayer()
 
     private let container = UIView()
-    /// Holds everything drawn for the wallpaper and flips it back while the
-    /// window is mirrored for a right-edge swipe, so the photo still reads
-    /// the right way round.
+    /// Holds everything drawn for the wallpaper.
     private let flipHost = UIView()
     private let imageView = UIImageView()
     private let dimmingView = UIView()
@@ -212,14 +210,6 @@ final class HomeWallpaperLayer {
     private func applyScreenZoom() {
         let scale = 1 + HomeDesign.wallpaperScreenZoom * screenZoom
         container.transform = CGAffineTransform(scaleX: scale, y: scale)
-    }
-
-    /// Counter-flips the wallpaper while the window is mirrored for a
-    /// right-edge swipe, so the photo stays the right way round.
-    func setMirrorFlipped(_ flipped: Bool) {
-        let transform = flipped ? CGAffineTransform(scaleX: -1, y: 1) : .identity
-        guard flipHost.transform != transform else { return }
-        flipHost.transform = transform
     }
 
     private func layoutContents() {
