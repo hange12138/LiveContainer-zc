@@ -264,16 +264,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
-    /// The point the system is told the pinch is centred on. For a left→right
-    /// edge swipe this is pinned to the right edge (and vice versa), so the
-    /// edge the finger left leads the shrink and the opposite edge lags
-    /// behind instead of both sides closing symmetrically around the finger.
-    private var reportedPoint: CGPoint = .zero
-    /// How much screen travel a full shrink takes: larger = slower shrink.
-    /// 3.8.88 used 0.48 (fast); the gesture asks for a slower, laggier feel.
-    private let spanFraction: CGFloat = 0.68
-    /// The span fraction the release-velocity minimums were tuned against.
-    private let legacySpanFraction: CGFloat = 0.48
     private var startEdge: Edge?
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var currentScale: CGFloat = 1
@@ -288,12 +278,36 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.removeAll()
     }
 
+    /// 放弃当前的单指跟踪：单指边缘手势让位给真正的多指捏合。
+    private func abortTracking() {
+        if hasBegun, state == .began || state == .changed {
+            state = .cancelled
+        }
+        clearTracking()
+        startEdge = nil
+        hasBegun = false
+        currentScale = 1
+        currentVelocity = 0
+        currentTranslation = .zero
+    }
+
+    private var isTracking: Bool {
+        trackedTouch != nil || hasBegun
+    }
+
     private func point(of touch: UITouch) -> CGPoint? {
         guard let window else { return nil }
         return touch.location(in: window)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // 真正的双指捏合必须交给系统自己的捏合识别器：只要已经跟踪了一根手指，
+        // 或同时落下的手指不止一根，就立刻放弃跟踪，绝不和原生双指捏合同时去驱动
+        // handlePinch:，否则会抢走系统捏合、导致界面不跟手甚至跳向错误位置。
+        if trackedTouch != nil || touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
+            abortTracking()
+            return
+        }
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
         guard let touch = touches.first, let window, let point = point(of: touch) else { return }
         let width = window.bounds.width
@@ -311,7 +325,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         trackedTouch = touch
         startPoint = point
         latestPoint = point
-        reportedPoint = point
         samples = [(touch.timestamp, point)]
         hasBegun = false
         currentScale = 1
@@ -320,7 +333,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first ?? trackedTouch, trackedTouch != nil,
+        // 多指同时在场就是双指捏合：放弃边缘手势，让系统原生捏合自己处理。
+        if (event.allTouches?.count ?? 0) > 1 {
+            abortTracking()
+            return
+        }
+        // 只跟着开始跟踪的那根手指，别的手指移动一律忽略。
+        guard let touch = touches.first, touch === trackedTouch, trackedTouch != nil,
               let point = point(of: touch), let window, let edge = startEdge else { return }
         latestPoint = point
         let time = touch.timestamp
@@ -339,12 +358,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
-        let span = width * spanFraction
+        let span = width * 0.48
         currentScale = max(0.02, 1 - travel / span)
-        // Anchor the shrink on the far edge: left→right swipe keeps the right
-        // side in place so it shrinks later, right→left the left side.
-        let anchorX: CGFloat = (edge == .left) ? width : 0
-        reportedPoint = CGPoint(x: anchorX, y: point.y)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
             currentVelocity = -(speed / span)
@@ -363,14 +378,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
             // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
             if let window {
-                let width = max(window.bounds.width, 320)
-                // Travelled distance is still judged against the 3.8.88 span,
-                // and the velocity minimums are rescaled for the slower span,
-                // so the same finger flick commits as reliably as before.
-                let progress = abs(latestPoint.x - startPoint.x) / (width * legacySpanFraction)
+                let span = max(window.bounds.width, 320) * 0.48
+                let travel = abs(latestPoint.x - startPoint.x)
+                let progress = travel / span
                 if progress >= 0.26 {
-                    let velocityScale = legacySpanFraction / spanFraction
-                    let minimumVelocity = (progress >= 0.42 ? 4.6 : 3.2) * velocityScale
+                    let minimumVelocity: CGFloat = progress >= 0.42 ? 4.6 : 3.2
                     if currentVelocity > -minimumVelocity {
                         currentVelocity = -minimumVelocity
                     }
@@ -435,15 +447,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {
-        guard let window else { return super.location(ofTouch: touchIndex, in: view) }
-        guard let view, view !== window else { return reportedPoint }
-        return window.convert(reportedPoint, to: view)
+        // 没有在驱动边缘手势时不要把假的点（曾经是 0,0 左上角）报给系统。
+        guard isTracking, let window else { return super.location(ofTouch: touchIndex, in: view) }
+        guard let view, view !== window else { return latestPoint }
+        return window.convert(latestPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
-        guard let window else { return super.location(in: view) }
-        guard let view, view !== window else { return reportedPoint }
-        return window.convert(reportedPoint, to: view)
+        guard isTracking, let window else { return super.location(in: view) }
+        guard let view, view !== window else { return latestPoint }
+        return window.convert(latestPoint, to: view)
     }
 }
 

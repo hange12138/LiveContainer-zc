@@ -202,6 +202,10 @@ class AppInfoProvider {
         /// Invisible touch padding on the screen side of that bar, so a thin
         /// glass bar is still easy to tap and drag.
         static let earHitSlop: CGFloat = 14.0
+        /// Gap between the bar and the screen edge, so it doesn't sit right
+        /// on the edge (where a full-screen app's own edge gesture owns the
+        /// touches) and can still be grabbed.
+        static let earEdgeGap: CGFloat = 5.0
         /// Room under the last app for its open-window dot.
         static let indicatorSpace: CGFloat = 6.0
         /// How far a finger can move on an icon and still tap it. Further,
@@ -321,10 +325,10 @@ class AppInfoProvider {
         return min(max(value, 6), 32)
     }
 
-    /// The width of the dock view's frame while tucked away: the visible bar
-    /// plus its invisible touch padding.
+    /// The width of the dock view's frame while tucked away: the visible bar,
+    /// the gap to the screen edge, and its invisible touch padding.
     private var dockEarFrameWidth: CGFloat {
-        dockEarWidth + Constants.earHitSlop
+        dockEarWidth + Constants.earHitSlop + Constants.earEdgeGap
     }
 
     /// The space inside the dock's glass around its buttons and icons, for a
@@ -836,7 +840,8 @@ class AppInfoProvider {
         guard !frame.isEmpty else { return .null }
         let isRight = frame.midX > containerBounds.midX
         let barWidth = dockEarWidth
-        return CGRect(x: isRight ? frame.maxX - barWidth : frame.minX,
+        let gap = Constants.earEdgeGap
+        return CGRect(x: isRight ? frame.maxX - gap - barWidth : frame.minX + gap,
                       y: frame.minY,
                       width: barWidth,
                       height: frame.height)
@@ -1148,6 +1153,7 @@ public struct MultitaskDockSwiftView: View {
                 // The hosting frame is the bar plus invisible touch padding on
                 // the screen side, so the visible bar sits flush with the edge.
                 tuckedEar(height: g.size.height)
+                    .padding(isOnRightEdge ? .trailing : .leading, MultitaskDockManager.Constants.earEdgeGap)
                     .frame(width: g.size.width, height: g.size.height, alignment: isOnRightEdge ? .trailing : .leading)
                     .environment(\.colorScheme, .dark)
                     .environment(\.layoutDirection, .leftToRight)
