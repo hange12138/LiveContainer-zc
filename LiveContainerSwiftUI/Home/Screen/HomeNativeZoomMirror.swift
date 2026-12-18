@@ -297,6 +297,7 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     private var currentScale: CGFloat = 1
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
+    private var currentTranslation: CGPoint = .zero
 
     private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 
@@ -321,6 +322,7 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         hasBegun = false
         currentScale = 1
         currentVelocity = 0
+        currentTranslation = .zero
         HomeEdgeDebugHUD.shared.show("DRIVER began x=\(Int(point.x)) width=\(Int(window.bounds.width))")
     }
 
@@ -334,6 +336,7 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
 
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
+        currentTranslation = CGPoint(x: dx, y: dy)
         guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
 
         let width = max(window.bounds.width, 320)
@@ -384,6 +387,30 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     override var scale: CGFloat {
         get { currentScale }
         set { currentScale = newValue }
+    }
+
+    // `_UITransformGestureRecognizer` 的 handlePinch: 会读取 translation / rotation
+    // 等组合手势属性；补上这些 selector，避免 unrecognized selector 崩溃。
+    @objc var translation: CGPoint {
+        get { currentTranslation }
+        set { currentTranslation = newValue }
+    }
+
+    @objc func translationInView(_ view: UIView?) -> CGPoint {
+        currentTranslation
+    }
+
+    @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {
+        currentTranslation = translation
+    }
+
+    @objc var rotation: CGFloat {
+        get { 0 }
+        set { _ = newValue }
+    }
+
+    @objc func velocityInView(_ view: UIView?) -> CGPoint {
+        CGPoint(x: currentVelocity * 300, y: 0)
     }
 
     override var velocity: CGFloat {
