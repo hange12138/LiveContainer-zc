@@ -264,6 +264,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
+    private var hasLocation = false
+    private var startTimestamp: TimeInterval = 0
     private var startEdge: Edge?
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var currentScale: CGFloat = 1
@@ -278,21 +280,15 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.removeAll()
     }
 
-    /// 放弃当前的单指跟踪：单指边缘手势让位给真正的多指捏合。
-    private func abortTracking() {
-        if hasBegun, state == .began || state == .changed {
-            state = .cancelled
-        }
+    /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
+    /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
+    /// `_UIPinchDismissSubInteraction` 取消并瞬间跳回 1.0，造成画面闪一下。
+    private func abandonBeforeDriving() {
         clearTracking()
         startEdge = nil
-        hasBegun = false
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
-    }
-
-    private var isTracking: Bool {
-        trackedTouch != nil || hasBegun
     }
 
     private func point(of touch: UITouch) -> CGPoint? {
@@ -304,12 +300,21 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // 真正的双指捏合必须交给系统自己的捏合识别器：只要已经跟踪了一根手指，
         // 或同时落下的手指不止一根，就立刻放弃跟踪，绝不和原生双指捏合同时去驱动
         // handlePinch:，否则会抢走系统捏合、导致界面不跟手甚至跳向错误位置。
-        if trackedTouch != nil || touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
-            abortTracking()
+        guard let touch = touches.first, let window, let point = point(of: touch) else { return }
+        if trackedTouch != nil {
+            // 已经在跟踪边缘单指滑动：如果已经开始驱动系统交互，就继续
+            // 跟第一根手指（额外手指忽略，绝不能 cancel 让画面跳回）；
+            // 还没开始时来了第二根手指，说明是双指捏合，悄悄让给系统。
+            if !hasBegun { abandonBeforeDriving() }
+            return
+        }
+        latestPoint = point
+        hasLocation = true
+        if touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
+            abandonBeforeDriving()
             return
         }
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
-        guard let touch = touches.first, let window, let point = point(of: touch) else { return }
         let width = window.bounds.width
         let edgeWidth: CGFloat = 34
         if point.x <= edgeWidth {
@@ -324,7 +329,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         trackedTouch = touch
         startPoint = point
-        latestPoint = point
+        startTimestamp = touch.timestamp
         samples = [(touch.timestamp, point)]
         hasBegun = false
         currentScale = 1
@@ -333,18 +338,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        // 多指同时在场就是双指捏合：放弃边缘手势，让系统原生捏合自己处理。
-        if (event.allTouches?.count ?? 0) > 1 {
-            abortTracking()
-            return
-        }
         // 只跟着开始跟踪的那根手指，别的手指移动一律忽略。
-        guard let touch = touches.first, touch === trackedTouch, trackedTouch != nil,
+        guard let touch = touches.first(where: { $0 === trackedTouch }),
               let point = point(of: touch), let window, let edge = startEdge else { return }
         latestPoint = point
         let time = touch.timestamp
-        samples.append((time, point))
-        samples.removeAll { time - $0.time > 0.1 }
 
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
@@ -355,6 +353,24 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         case .left:
             guard dx > 3, abs(dx) > abs(dy) * 0.8 else { return }
         }
+
+        if !hasBegun {
+            // 还没开始驱动系统前，如果第二根手指也在场就是双指捏合，安静放弃。
+            if (event.allTouches?.count ?? 0) > 1 {
+                abandonBeforeDriving()
+                return
+            }
+            // 边缘按住至少 45ms（或已明显横滑）才接管：双指捏合的第二根
+            // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
+            // 造成系统关闭交互跳一下。
+            let travelNow = abs(dx)
+            if time - startTimestamp < 0.045 && travelNow < 16 {
+                return
+            }
+        }
+
+        samples.append((time, point))
+        samples.removeAll { time - $0.time > 0.1 }
 
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
@@ -373,6 +389,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first(where: { $0 === trackedTouch }), let point = point(of: touch) {
+            latestPoint = point
+        }
         if hasBegun, state == .began || state == .changed {
             // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭会按
             // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
@@ -447,14 +466,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {
-        // 没有在驱动边缘手势时不要把假的点（曾经是 0,0 左上角）报给系统。
-        guard isTracking, let window else { return super.location(ofTouch: touchIndex, in: view) }
+        // 和 3.8.88 一样：只要收到过触摸，结束时也持续返回最后的手指位置。
+        // 松手后系统收尾动画仍会读取这个位置来决定图标落点，结束后清掉
+        // 就会退回 super（0,0 左上角），让缩回图标的动画变得很别扭。
+        guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
         guard let view, view !== window else { return latestPoint }
         return window.convert(latestPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
-        guard isTracking, let window else { return super.location(in: view) }
+        guard hasLocation, let window else { return super.location(in: view) }
         guard let view, view !== window else { return latestPoint }
         return window.convert(latestPoint, to: view)
     }

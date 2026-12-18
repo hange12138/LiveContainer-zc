@@ -16,6 +16,11 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     @AppStorage(AppAppearance.storageKey, store: LCUtils.appGroupUserDefault) private var appearance = AppAppearance.automatic
 
+    /// Whether apps show the Home button, which TweakLoader reads as
+    /// "LCShowHomeButtonInApps" before it draws the button over an app. Off
+    /// until it's turned on.
+    @AppStorage("LCShowHomeButtonInApps") private var showsHomeButtonInApps = false
+
     /// Whether the iPad's dock shows recent apps, which the Home Screen
     /// follows.
     @AppStorage(HomeDockRecents.settingKey) private var showsDockRecents = true
@@ -27,6 +32,12 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("zc.settings.appearance.theme".loc)
                     .settingsSectionHeader()
+            }
+
+            Section {
+                Toggle("zc.settings.appearance.homeButtonInApps".loc, isOn: $showsHomeButtonInApps)
+            } footer: {
+                Text("zc.settings.appearance.homeButtonInAppsFooter".loc)
             }
 
             if !SharedModel.isPhone {

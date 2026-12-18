@@ -45,16 +45,6 @@ extension HomeScreenModel {
         }
     }
 
-    /// Lets go of the icons of the pages away from the one showing, once the
-    /// pages have stopped.
-    private func narrowBuiltPages() {
-        let current = page ?? 0
-        let narrowed = (current - 1)...(current + 1)
-        if narrowed != builtPages {
-            builtPages = narrowed
-        }
-    }
-
     // MARK: Page dots
 
     /// Shows the page dots while the pages move, and "Search" again shortly
@@ -96,7 +86,6 @@ extension HomeScreenModel {
             withAnimation(HomeDesign.modeChange) {
                 self.showsPageDots = false
             }
-            self.narrowBuiltPages()
         }
     }
 
