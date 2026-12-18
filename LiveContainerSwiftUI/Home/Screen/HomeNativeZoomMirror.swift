@@ -7,78 +7,19 @@ import SwiftUI
 import UIKit
 import ObjectiveC
 
-/// 方案 A（纯系统驱动）——捏合关闭驱动版。
-///
-/// 诊断面板确认了系统 zoom 全屏呈现自带的三个关闭驱动：
-///   _UIParallaxTransitionPanGestureRecognizer（edges = .left）→ _UIEdgePanDismissSubInteraction.handlePan:
-///   UISwipeDownDismissGestureRecognizer → _UISwipeDownDismissSubInteraction.handlePan:
-///   UIPinchGestureRecognizer / UITransformGestureRecognizer → _UIPinchDismissSubInteraction.handlePinch:
-/// 左缘边缘驱动的 progress 绑定在 translation.x 的正负号上，从右缘喂负值只会放大
-/// 并回弹，所以右缘借用的是**捏合关闭驱动**：它只认 scale / velocity / 中心点，
-/// 没有左右方向语义。右缘单指左滑换算成 scale 从 1 减小，中心点就是手指真实位置，
-/// 于是系统自己把卡片缩小、跟随手指向左、松手飞回图标——没有任何自写动画、
-/// 没有镜像、没有坐标取反、没有位移补偿。
-
-/// 临时调试 HUD：显示驱动是否安装、系统 handlePinch: 实际读到的 scale/velocity。
-@MainActor
-final class HomeEdgeDebugHUD {
-    static let shared = HomeEdgeDebugHUD()
-    private var window: UIWindow?
-    private let label = UILabel()
-    private var pending: String = ""
-    private var scheduled = false
-
-    func show(_ text: String) {
-        pending = text
-        guard !scheduled else { return }
-        scheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.scheduled = false
-            self.render(self.pending)
-        }
-    }
-
-    private func render(_ text: String) {
-        if window == nil { setUp() }
-        label.text = text
-        label.sizeToFit()
-        let size = label.bounds.size
-        let y: CGFloat = 64
-        label.frame = CGRect(x: 8, y: y, width: min(max(size.width + 12, 190), 360), height: max(size.height + 8, 48))
-    }
-
-    private func setUp() {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        let w = UIWindow(windowScene: scene)
-        w.windowLevel = .alert + 30
-        w.backgroundColor = .clear
-        w.isUserInteractionEnabled = false
-        let vc = UIViewController()
-        vc.view.backgroundColor = .clear
-        vc.view.isUserInteractionEnabled = false
-        w.rootViewController = vc
-        label.numberOfLines = 0
-        label.font = .monospacedSystemFont(ofSize: 11, weight: .bold)
-        label.textColor = .white
-        label.backgroundColor = UIColor.black.withAlphaComponent(0.82)
-        label.layer.cornerRadius = 8
-        label.clipsToBounds = true
-        label.isUserInteractionEnabled = false
-        vc.view.addSubview(label)
-        w.isHidden = false
-        self.window = w
-    }
-}
-
+/// 左右边缘滑动返回，驱动的是系统 zoom 全屏呈现自带的“捏合关闭”交互
+/// （`_UITransformGestureRecognizer` / `_UIPinchDismissSubInteraction.handlePinch:`）。
+/// 动画、缩小、跟手、松手落回图标全部由系统原生 zoom 转场完成；
+/// 这里只负责把边缘单指滑动换算成捏合关闭连续的 scale / velocity / location 输入，
+/// 不做任何 layer 位移、缩放补偿、镜像或自写动画。
 @MainActor
 final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
-    private var driver: RightEdgePinchDriver?
+    private var driver: EdgePinchDismissDriver?
+    private weak var nativeLeftEdgePan: UIGestureRecognizer?
     private weak var presentedController: UIViewController?
     private var retries: [DispatchWorkItem] = []
     private var isInstalledFlag = false
-    private static var hookedMethods = Set<String>()
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
@@ -91,7 +32,7 @@ final class HomeNativeZoomMirror {
         if isInstalledFlag { return true }
         retries.forEach { $0.cancel() }
         retries.removeAll()
-        for delay in [0.2, 0.45, 0.8, 1.2, 1.8, 2.6, 3.6] {
+        for delay in [0.2, 0.45, 0.8, 1.2, 1.8, 2.6, 3.6, 5.0] {
             var work: DispatchWorkItem?
             work = DispatchWorkItem { [weak self, weak window] in
                 guard let self, let window else { return }
@@ -109,30 +50,30 @@ final class HomeNativeZoomMirror {
 
     private func attempt(in window: UIWindow) {
         guard !isInstalledFlag else { return }
-        guard let source = findPinchDismiss(in: window) else {
-            HomeEdgeDebugHUD.shared.show("WAITING PINCH\nwindow=\(Int(window.bounds.width))")
-            return
-        }
+        guard let source = findPinchDismiss(in: window) else { return }
         let pairs = Self.targetPairs(of: source)
-        guard !pairs.isEmpty else {
-            HomeEdgeDebugHUD.shared.show("PINCH FOUND NO TARGET\n\(type(of: source))")
-            return
-        }
-        let gesture = RightEdgePinchDriver(target: nil, action: nil)
+        guard !pairs.isEmpty else { return }
+
+        // 左缘系统 pan 与我们的左缘触发二选一，避免它抢走左缘手势。
+        disableNativeLeftEdgePan(in: window)
+
+        let gesture = EdgePinchDismissDriver(target: nil, action: nil)
         gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
         gesture.driverWindow = window
         for pair in pairs {
             gesture.addTarget(pair.target, action: pair.action)
-            Self.hookPinchHandler(target: pair.target, action: pair.action)
         }
         window.addGestureRecognizer(gesture)
         driver = gesture
         installedWindow = window
         isInstalledFlag = true
-        let targetName = pairs.first.map { NSStringFromClass(type(of: $0.target)) } ?? "nil"
-        let selName = pairs.first.map { NSStringFromSelector($0.action) } ?? "nil"
-        HomeEdgeDebugHUD.shared.show("INSTALLED PINCH\nrec=\(type(of: source))\ntarget=\(targetName)\nsel=\(selName)")
+
+        // 系统也可能在呈现动画结束后才装上左缘 pan，稍后再关一次。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.disableNativeLeftEdgePan(in: window)
+        }
     }
 
     func remove() {
@@ -140,6 +81,8 @@ final class HomeNativeZoomMirror {
         retries.removeAll()
         if let driver { driver.view?.removeGestureRecognizer(driver) }
         driver = nil
+        nativeLeftEdgePan?.isEnabled = true
+        nativeLeftEdgePan = nil
         presentedController = nil
         installedWindow = nil
         isInstalledFlag = false
@@ -177,9 +120,8 @@ final class HomeNativeZoomMirror {
 
     /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，
     /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
-    /// 注意它不是公开的 UIPinchGestureRecognizer，不能按类型过滤，要按 target/selector 找。
     private func findPinchDismiss(in window: UIWindow) -> UIGestureRecognizer? {
-        for recognizer in allRecognizers(in: window) where !(recognizer is RightEdgePinchDriver) {
+        for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             let pairs = Self.targetPairs(of: recognizer)
             let className = NSStringFromClass(type(of: recognizer)).lowercased()
             let matches = pairs.contains { pair in
@@ -191,8 +133,7 @@ final class HomeNativeZoomMirror {
             }
             if matches { return recognizer }
         }
-        // 其次：任何支持 pinch 的公开识别器
-        for recognizer in allRecognizers(in: window) where !(recognizer is RightEdgePinchDriver) {
+        for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             if let pinch = recognizer as? UIPinchGestureRecognizer, !Self.targetPairs(of: pinch).isEmpty {
                 return pinch
             }
@@ -200,47 +141,56 @@ final class HomeNativeZoomMirror {
         return nil
     }
 
-    /// 左缘关闭驱动：`_UIParallaxTransitionPanGestureRecognizer` / edges = .left。
-    private func findEdgePanDismiss(in window: UIWindow) -> UIScreenEdgePanGestureRecognizer? {
-        for recognizer in allRecognizers(in: window) {
-            guard let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
-                  !(edge is RightEdgePinchDriver) else { continue }
-            guard edge.edges.contains(.left), !Self.targetPairs(of: edge).isEmpty else { continue }
-            return edge
+    /// 原生左缘关闭 pan：`_UIParallaxTransitionPanGestureRecognizer` → `_UIEdgePanDismissSubInteraction.handlePan:`。
+    private func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
+        for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
+            if let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
+               edge.edges.contains(.left),
+               !Self.targetPairs(of: edge).isEmpty {
+                return edge
+            }
+            let pairs = Self.targetPairs(of: recognizer)
+            let className = NSStringFromClass(type(of: recognizer)).lowercased()
+            let matches = pairs.contains { pair in
+                let selector = NSStringFromSelector(pair.action).lowercased()
+                let targetClass = NSStringFromClass(type(of: pair.target)).lowercased()
+                return selector.contains("handlepan")
+                    && (targetClass.contains("edgepandismiss") || className.contains("parallaxtransition"))
+            }
+            if matches { return recognizer }
         }
         return nil
     }
 
-    // MARK: target/action 读取
-
-    /// 临时：hook 系统的 handlePinch:，把系统实际读到的 scale/velocity/state 显示在 HUD。
-    private static func hookPinchHandler(target: AnyObject, action: Selector) {
-        let cls: AnyClass = object_getClass(target) ?? type(of: target)
-        let key = "\(NSStringFromClass(cls))-\(NSStringFromSelector(action))"
-        guard !hookedMethods.contains(key),
-              let method = class_getInstanceMethod(cls, action) else { return }
-        hookedMethods.insert(key)
-        let original = method_getImplementation(method)
-        typealias OriginalFn = @convention(c) (AnyObject, Selector, UIPinchGestureRecognizer) -> Void
-        let originalFn = unsafeBitCast(original, to: OriginalFn.self)
-        let block: @convention(block) (AnyObject, UIPinchGestureRecognizer) -> Void = { object, gesture in
-            let scale = gesture.scale
-            let velocity = gesture.velocity
-            let state = gesture.state.rawValue
-            let touches = gesture.numberOfTouches
-            let loc = gesture.location(in: nil)
-            let text = "HOOK handlePinch\nscale=\(String(format: "%.3f", scale))\nvel=\(String(format: "%.3f", velocity))\nstate=\(state) touches=\(touches)\nloc=\(Int(loc.x)),\(Int(loc.y))"
-            if Thread.isMainThread {
-                HomeEdgeDebugHUD.shared.show(text)
-            } else {
-                DispatchQueue.main.async { HomeEdgeDebugHUD.shared.show(text) }
-            }
-            originalFn(object, action, gesture)
-        }
-        let imp = imp_implementationWithBlock(block)
-        method_setImplementation(method, imp)
+    private func disableNativeLeftEdgePan(in window: UIWindow) {
+        guard let pan = findNativeLeftEdgePan(in: window) else { return }
+        nativeLeftEdgePan = pan
+        pan.isEnabled = false
     }
 
+    /// 左缘在导航子页面里应优先返回上一页，不抢系统的交互返回。
+    static func hasPushedNavigation(in window: UIWindow) -> Bool {
+        var result = false
+        func visit(_ vc: UIViewController?) {
+            guard !result, let vc else { return }
+            if let nav = vc as? UINavigationController {
+                if nav.viewControllers.count > 1 { result = true; return }
+                for child in nav.viewControllers { visit(child) }
+            }
+            if let presented = vc.presentedViewController { visit(presented) }
+            for child in vc.children { visit(child) }
+        }
+        visit(window.rootViewController)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for w in ws.windows where w !== window {
+                visit(w.rootViewController)
+            }
+        }
+        return result
+    }
+
+    // MARK: target/action 读取
 
     private struct TargetAction {
         let target: AnyObject
@@ -285,14 +235,16 @@ final class HomeNativeZoomMirror {
     }
 }
 
-/// 右缘单指左滑，伪装成系统的“捏合缩小”：scale 从 1 递减、velocity 为负、
-/// 中心点就是手指的真实位置。它把系统的 `handlePinch:` 当作自己的 target，
-/// 所以缩放、跟手、松手回图标全部由系统原生 zoom 关闭交互完成。
-private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
+/// 左右边缘单指滑动，伪装成系统的“捏合缩小”：scale 从 1 递减、
+/// velocity 为负、中心点就是手指真实位置。它把系统的 `handlePinch:` 当作
+/// 自己的 target，所以缩放、跟手、松手回图标全部由系统原生 zoom 关闭交互完成。
+private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
+    private enum Edge { case left, right }
     weak var driverWindow: UIWindow?
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
+    private var startEdge: Edge?
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var currentScale: CGFloat = 1
     private var currentVelocity: CGFloat = 0
@@ -314,7 +266,16 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
         guard let touch = touches.first, let window, let point = point(of: touch) else { return }
-        guard point.x >= window.bounds.width - 34 else { return }
+        let width = window.bounds.width
+        let edgeWidth: CGFloat = 34
+        if point.x <= edgeWidth {
+            if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
+            startEdge = .left
+        } else if point.x >= width - edgeWidth {
+            startEdge = .right
+        } else {
+            return
+        }
         trackedTouch = touch
         startPoint = point
         latestPoint = point
@@ -323,12 +284,11 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
-        HomeEdgeDebugHUD.shared.show("DRIVER began x=\(Int(point.x)) width=\(Int(window.bounds.width))")
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first ?? trackedTouch, trackedTouch != nil,
-              let point = point(of: touch), let window else { return }
+              let point = point(of: touch), let window, let edge = startEdge else { return }
         latestPoint = point
         let time = touch.timestamp
         samples.append((time, point))
@@ -337,23 +297,21 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
         currentTranslation = CGPoint(x: dx, y: dy)
-        guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
+        switch edge {
+        case .right:
+            guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
+        case .left:
+            guard dx > 3, abs(dx) > abs(dy) * 0.8 else { return }
+        }
 
+        let travel = abs(dx)
         let width = max(window.bounds.width, 320)
-        let travel = -dx
         let span = width * 0.55
         currentScale = max(0.02, 1 - travel / span)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
-            let speed = -(last.point.x - first.point.x) / (last.time - first.time)
+            let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
             currentVelocity = -(speed / span)
         }
-        if !hasBegun {
-            hasBegun = true
-            if state == .possible { state = .began }
-        } else if state == .began || state == .changed {
-            state = .changed
-        }
-        HomeEdgeDebugHUD.shared.show("DRIVER move\ndx=\(Int(dx)) scale=\(String(format: "%.3f", currentScale))\nvel=\(String(format: "%.3f", currentVelocity))")
         if !hasBegun {
             hasBegun = true
             if state == .possible { state = .began }
@@ -366,7 +324,6 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         if hasBegun, state == .began || state == .changed {
             state = .ended
         }
-        HomeEdgeDebugHUD.shared.show("DRIVER ended began=\(hasBegun) state=\(state.rawValue)")
         clearTracking()
     }
 
@@ -382,6 +339,8 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
         hasBegun = false
         currentScale = 1
         currentVelocity = 0
+        currentTranslation = .zero
+        startEdge = nil
     }
 
     override var scale: CGFloat {
@@ -434,9 +393,8 @@ private final class RightEdgePinchDriver: UIPinchGestureRecognizer {
     }
 }
 
-/// SwiftUI bridge that installs the right-edge driver on the presented
-/// Settings/Sources screen. It also keeps the presented controller's backing
-/// opaque so no safe-area strip is transparent.
+/// SwiftUI bridge that installs the edge driver on the presented
+/// Settings/Sources screen.
 @MainActor
 struct HomeNativeZoomHost: UIViewRepresentable {
     let enabled: Bool
