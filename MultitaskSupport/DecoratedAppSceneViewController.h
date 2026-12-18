@@ -26,6 +26,9 @@ API_AVAILABLE(ios(16.0))
 /// whole screen meanwhile, the partner goes back to its half.
 - (void)prepareToReturnToStage;
 - (void)minimizeWindow;
+/// Brings the window back out of its multitask dock icon, the way it went
+/// in (zc's flyer animation).
+- (void)restoreFromDock;
 - (void)minimizeWindowPiP;
 - (void)unminimizeWindowPiP;
 - (void)updateVerticalConstraints;

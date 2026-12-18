@@ -240,7 +240,11 @@ struct HomeIconCell: View {
     /// among the dock's recent apps, which is the source then, so only one
     /// icon at a time is.
     private var zoomSourceNamespace: Namespace.ID? {
-        isRecent == (model.zoomsFromRecent == item) ? zoomNamespace : nil
+        // After its screen has closed, the icon stays detached from the zoom
+        // source until the next screen opens: leaving it attached let iOS
+        // render it enlarged when a page swipe rebuilt the icons.
+        guard model.suppressedZoomSourceItemID != item.id else { return nil }
+        return isRecent == (model.zoomsFromRecent == item) ? zoomNamespace : nil
     }
 
     /// What a finger on an icon does in edit mode: holding it for a moment

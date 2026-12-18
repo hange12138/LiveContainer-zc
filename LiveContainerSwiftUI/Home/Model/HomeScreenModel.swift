@@ -185,6 +185,14 @@ final class HomeScreenModel {
     /// place among the dock's recent apps rather than out of its own icon,
     /// while the screen it was opened with shows.
     var zoomsFromRecent: HomeItem?
+    /// The item whose screen was last opened, kept so the close handler knows
+    /// which icon to detach from the zoom transition.
+    @ObservationIgnored var lastPresentedScreenItemID: String?
+    /// The icon detached from the system zoom transition after its screen
+    /// closed interactively: iOS keeps the source view enlarged after an
+    /// edge/pinch zoom dismissal once the pages rebuild icons while swiping.
+    /// Cleared the next time a screen opens from an icon.
+    var suppressedZoomSourceItemID: String?
 
     /// Loads the saved layout, or makes the first one from LiveContainer's
     /// custom order or the install order, and brings it in line with the apps.

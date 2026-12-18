@@ -144,6 +144,10 @@ extension HomeScreenModel {
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true
         }
+        // Re-attach the zoom sources before the screen opens, in the same
+        // update, so the zoom still grows out of the icon.
+        suppressedZoomSourceItemID = nil
+        lastPresentedScreenItemID = screen.id
         presentedScreen = screen
     }
 
@@ -153,6 +157,10 @@ extension HomeScreenModel {
     func presentedScreenDidClose() {
         isCoveredByScreen = false
         zoomsFromRecent = nil
+        // Detach the icon that zoomed so iOS cannot leave it enlarged when
+        // the pages rebuild icons during a later page swipe.
+        suppressedZoomSourceItemID = lastPresentedScreenItemID
+        lastPresentedScreenItemID = nil
         // Settings and app settings cover the Home Screen full screen, which
         // takes it off the window until now.
         if #available(iOS 16.0, *), MultitaskDockManager.hasWindows {

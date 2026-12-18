@@ -195,11 +195,13 @@ class AppInfoProvider {
         static let minAdaptiveIconSize: CGFloat = 10.0
         static let maxIconSize: CGFloat = 100.0
         static let initialDockShowHeight: CGFloat = 120.0
-        /// How much of the dock's glass stays on screen while it's tucked into
-        /// its side: a tab with a chevron that brings it back.
-        static let tuckedTabWidth: CGFloat = 26.0
-        /// How tall that tab is: a short handle, not the whole dock.
-        static let tuckedTabHeight: CGFloat = 96.0
+        /// The slim glass bar left on screen while the dock is tucked into
+        /// its side, which brings the dock back when tapped or pulled.
+        static let defaultDockEarLength: CGFloat = 96.0
+        static let defaultDockEarWidth: CGFloat = 14.0
+        /// Invisible touch padding on the screen side of that bar, so a thin
+        /// glass bar is still easy to tap and drag.
+        static let earHitSlop: CGFloat = 14.0
         /// Room under the last app for its open-window dot.
         static let indicatorSpace: CGFloat = 6.0
         /// How far a finger can move on an icon and still tap it. Further,
@@ -305,13 +307,24 @@ class AppInfoProvider {
     /// shrinks from that edge.
     @Published private(set) var dockAnchor: DockAnchor = .middle
 
-    /// How far the dock goes past its side when it's tucked away: all of it
-    /// but a tab of its glass.
-    var dockHiddenOffset: CGFloat {
-        let width = dockWidth
-        let panelWidth = calculateIconSize(for: width) + panelPadding(for: width) * 2
-        let panelInset = max(0, (width - panelWidth) / 2)
-        return max(0, width - panelInset - Constants.tuckedTabWidth)
+    /// The length (height) and thickness (width) of the slim glass bar left
+    /// on screen while the dock is tucked away, adjustable in Settings.
+    public var dockEarLength: CGFloat {
+        let stored = LCUtils.appGroupUserDefault.double(forKey: "LCDockEarLength")
+        let value = stored > 0 ? CGFloat(stored) : Constants.defaultDockEarLength
+        return min(max(value, 40), 240)
+    }
+
+    public var dockEarWidth: CGFloat {
+        let stored = LCUtils.appGroupUserDefault.double(forKey: "LCDockEarWidth")
+        let value = stored > 0 ? CGFloat(stored) : Constants.defaultDockEarWidth
+        return min(max(value, 6), 32)
+    }
+
+    /// The width of the dock view's frame while tucked away: the visible bar
+    /// plus its invisible touch padding.
+    private var dockEarFrameWidth: CGFloat {
+        dockEarWidth + Constants.earHitSlop
     }
 
     /// The space inside the dock's glass around its buttons and icons, for a
@@ -411,9 +424,9 @@ class AppInfoProvider {
     private func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController, let screenBounds = keyWindow?.bounds else { return }
 
-        let currentDockWidth = self.dockWidth
+        let currentDockWidth = self.isDockHidden ? self.dockEarFrameWidth : self.dockWidth
 
-        let dockHeight = calculateTargetDockHeight(forWidth: currentDockWidth)
+        let dockHeight = calculateTargetDockHeight(forWidth: self.dockWidth)
 
         let currentFrame = hostingController.view.frame
         let isOnRightSide = (currentFrame.midX > screenBounds.width / 2) || (currentFrame.isEmpty)
@@ -433,13 +446,15 @@ class AppInfoProvider {
 
     private func calculateTargetDockHeight(forWidth width: CGFloat) -> CGFloat {
         if isDockHidden {
-            return Constants.tuckedTabHeight
+            return dockEarLength
         }
         return expandedDockHeight(for: width, iconSize: calculateIconSize(for: width))
     }
 
     func calculateTargetX(isDockHidden: Bool, isOnRightSide: Bool, dockWidth: CGFloat, screenWidth: CGFloat) -> CGFloat {
-
+        // `dockWidth` is the dock view's frame width for the current state:
+        // the full dock when open, the slim ear plus its touch padding when
+        // tucked away (flush to the screen edge).
         let safeInsets = self.safeAreaInsets
         var ans : CGFloat
         if isOnRightSide {
@@ -447,17 +462,10 @@ class AppInfoProvider {
             if self.hostingController?.view.window?.windowScene?.interfaceOrientation == UIInterfaceOrientation.landscapeLeft {
                 ans -= safeInsets.right
             }
-
-            if isDockHidden {
-                ans += self.dockHiddenOffset
-            }
         } else {
             ans = 0
             if self.hostingController?.view.window?.windowScene?.interfaceOrientation == UIInterfaceOrientation.landscapeRight {
                 ans += safeInsets.left
-            }
-            if isDockHidden {
-                ans -= self.dockHiddenOffset
             }
         }
 
@@ -630,8 +638,7 @@ class AppInfoProvider {
                 hostingController.view.transform = CGAffineTransform(scaleX: finalScale, y: finalScale)
                 // Move off-screen to hide, but keep in view hierarchy
                 guard let screenBounds = self.keyWindow?.bounds else { return }
-                let currentDockWidth = self.dockWidth
-                let targetX = self.calculateTargetX(isDockHidden: true, isOnRightSide: hostingController.view.frame.midX > screenBounds.width / 2, dockWidth: currentDockWidth, screenWidth: screenBounds.width)
+                let targetX = self.calculateTargetX(isDockHidden: true, isOnRightSide: hostingController.view.frame.midX > screenBounds.width / 2, dockWidth: self.dockEarFrameWidth, screenWidth: screenBounds.width)
                 let targetY = hostingController.view.frame.origin.y // Keep current Y
                 hostingController.view.frame.origin = CGPoint(x: targetX, y: targetY)
             } completion: { _ in
@@ -695,52 +702,61 @@ class AppInfoProvider {
         }
 
         if isHidden {
-            // Returning into a split half whose partner took the
-            // whole screen when this window minimized: the
-            // partner goes back to its half as this one grows in.
+            // Returning into a split half whose partner took the whole screen
+            // when this window minimized: the partner goes back to its half
+            // as this one grows in.
             decoratedVC?.prepareToReturnToStage()
             view.layer.removeAllAnimations()
             view.isHidden = true
             view.transform = .identity
-            let origFrame = view.frame
-            let origCornerRadius = view.layer.cornerRadius
             let pipManager = PiPManager.shared!
-            let dockRect = dockHomeRect()
-            let effectiveRect = sourceRect ?? (dockRect == .zero ? nil : dockRect)
-            var zoomsFromRect = false
-            if let decoratedVC = view._viewDelegate(), pipManager.isPiP(withDecoratedVC: decoratedVC) {
+            if let decoratedVC, pipManager.isPiP(withDecoratedVC: decoratedVC) {
+                bringViewToFront(view, in: window)
                 pipManager.stopPiP()
-            } else if let effectiveRect, let superview = view.superview {
-                zoomsFromRect = true
-                let startRect = superview.convert(effectiveRect, from: window)
-                view.frame = startRect
-                view.layer.cornerRadius = startRect.height * 0.22
-                view.alpha = 1.0
-                view.isHidden = false
-            } else {
-                view.transform = CGAffineTransform(scaleX: 0.1, y: 0.1)
-                view.isHidden = false
-                let smaller = min(view.frame.size.width, view.frame.size.height)
-                view.frame.size = CGSize(width: smaller, height: smaller)
+                return
             }
-
-            self.bringViewToFront(view, in: window)
+            if let decoratedVC {
+                // Back out of its icon in the dock, the way it went in
+                // (zc's restoreFromDock). Its frame stays as it is, so the
+                // app isn't resized on the way.
+                bringViewToFront(view, in: window)
+                decoratedVC.restoreFromDock()
+                return
+            }
+            // No decorated window to animate: scale in from the centre.
+            let origFrame = view.frame
+            view.transform = CGAffineTransform(scaleX: 0.1, y: 0.1)
+            view.isHidden = false
+            let smaller = min(view.frame.size.width, view.frame.size.height)
+            view.frame.size = CGSize(width: smaller, height: smaller)
+            if let sourceRect, let superview = view.superview {
+                let startRect = superview.convert(sourceRect, from: window)
+                view.center = CGPoint(x: startRect.midX, y: startRect.midY)
+            }
+            bringViewToFront(view, in: window)
             UIView.animate(
-                withDuration: zoomsFromRect ? 0.45 : Constants.standardAnimationDuration,
+                withDuration: Constants.standardAnimationDuration,
                 delay: 0,
-                usingSpringWithDamping: zoomsFromRect ? 0.85 : 1.0,
+                usingSpringWithDamping: 1.0,
                 initialSpringVelocity: 0,
                 options: .curveEaseInOut,
                 animations: {
                     view.alpha = 1.0
                     view.transform = .identity
                     view.frame = origFrame
-                    view.layer.cornerRadius = origCornerRadius
                 }
             )
         } else {
-            // Already on stage: bring straight to front, no zoom pulse.
             bringViewToFront(view, in: window)
+            // zc's bring-to-front bounce.
+            UIView.animate(withDuration: Constants.shortAnimationDuration1, animations: {
+                let scale = Constants.bringToFrontScale
+                view.transform = CGAffineTransform(scaleX: scale, y: scale)
+            }) { _ in
+                UIView.animate(withDuration: Constants.shortAnimationDuration2) {
+                    view.transform = .identity
+                }
+            }
         }
     }
 
@@ -806,12 +822,24 @@ class AppInfoProvider {
         }
         let frame = dockView.frame
         if isDockHidden {
-            let visible = frame.intersection(window.bounds)
-            guard !visible.isNull, !visible.isEmpty else { return .zero }
-            return CGRect(x: visible.midX - 12, y: visible.midY - 12, width: 24, height: 24)
+            let bar = dockEarBarRect(in: frame, containerBounds: window.bounds)
+            guard !bar.isNull, !bar.isEmpty else { return .zero }
+            return CGRect(x: bar.midX - 12, y: bar.midY - 12, width: 24, height: 24)
         }
         let side = min(frame.width, frame.height)
         return CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)
+    }
+
+    /// The visible glass bar rect inside the tucked dock's frame (which also
+    /// carries invisible padding on its screen-facing side).
+    private func dockEarBarRect(in frame: CGRect, containerBounds: CGRect) -> CGRect {
+        guard !frame.isEmpty else { return .null }
+        let isRight = frame.midX > containerBounds.midX
+        let barWidth = dockEarWidth
+        return CGRect(x: isRight ? frame.maxX - barWidth : frame.minX,
+                      y: frame.minY,
+                      width: barWidth,
+                      height: frame.height)
     }
 
     /// Where an app's icon sits in the dock, in `view`'s coordinates, for a
@@ -827,9 +855,9 @@ class AppInfoProvider {
         let frame = hostingView.frame
         let rect: CGRect
         if isDockHidden {
-            let visible = frame.intersection(container.bounds)
-            guard !visible.isNull, !visible.isEmpty else { return .null }
-            rect = CGRect(x: visible.midX - 12, y: visible.midY - 12, width: 24, height: 24)
+            let bar = dockEarBarRect(in: frame, containerBounds: container.bounds)
+            guard !bar.isNull, !bar.isEmpty else { return .null }
+            rect = CGRect(x: bar.midX - 12, y: bar.midY - 12, width: 24, height: 24)
         } else {
             // The panel fills the frame's height, with its icons centered
             // across it, one under another.
@@ -1043,16 +1071,9 @@ public struct MultitaskDockSwiftView: View {
         return frame.midX > screenWidth / 2
     }
 
-    /// How much of the panel stays on screen while the dock is tucked into
-    /// the edge. The chevron is centered in it.
-    private var tuckedVisibleWidth: CGFloat {
-        guard let frame = dockManager.hostingController?.view.frame,
-              let screen = dockManager.keyWindow?.bounds else {
-            return 0
-        }
-        let visibleFrameWidth = isOnRightEdge ? screen.maxX - frame.minX : frame.maxX - screen.minX
-        let panelInset = (frame.width - panelWidth) / 2
-        return min(max(visibleFrameWidth - panelInset, 0), panelWidth)
+    /// The width of the slim glass bar left on screen while tucked away.
+    private var earWidth: CGFloat {
+        dockManager.dockEarWidth
     }
 
     /// The open dock: the apps, each with the dot the Mac's dock puts under
@@ -1084,53 +1105,77 @@ public struct MultitaskDockSwiftView: View {
         .transition(.opacity)
     }
 
-    /// The dock tucked into its side, like a Picture in Picture window
-    /// tucked away: a short tab of its glass with a chevron pointing back
-    /// onto the screen. A tap or a pull brings the dock back.
-    private var tuckedTab: some View {
-        Image(systemName: isOnRightEdge ? "chevron.compact.left" : "chevron.compact.right")
-            .font(.system(size: 16, weight: .bold))
-            .foregroundStyle(.white.opacity(0.9))
-            .frame(width: tuckedVisibleWidth)
-            .frame(width: panelWidth, height: MultitaskDockManager.Constants.tuckedTabHeight, alignment: isOnRightEdge ? .leading : .trailing)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Show Dock")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                dockManager.showDockFromHidden()
-            }
-            .transition(.opacity)
+    /// The dock tucked into its side: a slim vertical glass bar along the
+    /// screen edge, its length and thickness adjustable in Settings. The
+    /// glass uses the system Liquid Glass effect where available. A tap or a
+    /// pull toward the screen brings the dock back.
+    @ViewBuilder
+    private func tuckedEar(height: CGFloat) -> some View {
+        let barHeight = max(1, height)
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            Color.clear
+                .frame(width: earWidth, height: barHeight)
+                .glassEffect(.regular, in: Capsule(style: .continuous))
+                .contentShape(.rect)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Show Dock")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    dockManager.showDockFromHidden()
+                }
+        } else {
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+                .frame(width: earWidth, height: barHeight)
+                .contentShape(.rect)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Show Dock")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    dockManager.showDockFromHidden()
+                }
+        }
     }
 
     public var body: some View {
         GeometryReader { g in
-            Group {
-                if dockManager.isDockHidden {
-                    tuckedTab
-                } else {
-                    panel
-                }
-            }
-            .modifier { content in
-                if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-                    content.glassEffect(.regular, in: .rect(cornerRadius: panelCornerRadius))
-                } else {
-                    content.background {
-                        RoundedRectangle(cornerRadius: panelCornerRadius)
-                            .fill(.ultraThinMaterial)
-                            .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
-                            .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+            if dockManager.isDockHidden {
+                // The hosting frame is the bar plus invisible touch padding on
+                // the screen side, so the visible bar sits flush with the edge.
+                tuckedEar(height: g.size.height)
+                    .frame(width: g.size.width, height: g.size.height, alignment: isOnRightEdge ? .trailing : .leading)
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
+                    .offset(dragOffset)
+            } else {
+                panel
+                    .modifier { content in
+                        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+                            content.glassEffect(.regular, in: .rect(cornerRadius: panelCornerRadius))
+                        } else {
+                            content.background {
+                                RoundedRectangle(cornerRadius: panelCornerRadius)
+                                    .fill(.ultraThinMaterial)
+                                    .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                                    .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+                            }
+                        }
                     }
-                }
+                    // The dock stays dark over any wallpaper or app. It sits on
+                    // a physical edge of the screen, so it lays out left to
+                    // right in every language.
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
+                    .offset(dragOffset)
+                    .frame(width: g.size.width, height: g.size.height, alignment: panelAlignment)
             }
-            // The dock stays dark over any wallpaper or app. It sits on a
-            // physical edge of the screen, so it lays out left to right in
-            // every language, which keeps the chevron on the visible side.
-            .environment(\.colorScheme, .dark)
-            .environment(\.layoutDirection, .leftToRight)
-            .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
-            .offset(dragOffset)
-            .frame(width: g.size.width, height: g.size.height, alignment: panelAlignment)
         }
         // Tucked away, a tap anywhere on what shows of the dock brings it back.
         .overlay {
@@ -1205,6 +1250,8 @@ public struct MultitaskDockSwiftView: View {
         .animation(.spring(response: MultitaskDockManager.Constants.standardAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.isDockHidden)
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockWidth)
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.settingsChanged)
+        .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockEarLength)
+        .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockEarWidth)
         .animation(HomeDesign.modeChange, value: isWigglingApps)
         .sensoryFeedback(.impact(weight: .medium), trigger: isWigglingApps) { _, isWiggling in
             isWiggling

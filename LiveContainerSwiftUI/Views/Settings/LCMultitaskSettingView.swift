@@ -17,6 +17,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 72
+    @AppStorage("LCDockEarLength", store: LCUtils.appGroupUserDefault) var dockEarLength: Double = 96
+    @AppStorage("LCDockEarWidth", store: LCUtils.appGroupUserDefault) var dockEarWidth: Double = 14
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     
     var body: some View {
@@ -76,6 +78,36 @@ struct LCMultitaskSettingView: View {
                     }
                     Slider(value: $dockWidth, in: 20...120) {
                         Text("lc.settings.dockWidth".loc)
+                    }
+                    .tint(.accentColor)
+                }
+                .padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("lc.settings.dockEarLength".loc)
+                            .foregroundColor(.primary)
+                        Spacer()
+                        Text("\(Int(dockEarLength))px")
+                            .foregroundColor(.secondary)
+                            .font(.caption)
+                    }
+                    Slider(value: $dockEarLength, in: 40...240) {
+                        Text("lc.settings.dockEarLength".loc)
+                    }
+                    .tint(.accentColor)
+                }
+                .padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("lc.settings.dockEarWidth".loc)
+                            .foregroundColor(.primary)
+                        Spacer()
+                        Text("\(Int(dockEarWidth))px")
+                            .foregroundColor(.secondary)
+                            .font(.caption)
+                    }
+                    Slider(value: $dockEarWidth, in: 6...32) {
+                        Text("lc.settings.dockEarWidth".loc)
                     }
                     .tint(.accentColor)
                 }
