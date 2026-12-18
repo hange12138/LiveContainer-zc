@@ -667,6 +667,13 @@ extension HomeScreenModel {
             return
         }
         var merged = layout
+        // Free placement: the icon's place becomes a gap rather than closing
+        // up, so the icons after it on the page stay where they were instead
+        // of each stepping forward one place.
+        if case .page(let page, let index)? = merged.slot(of: drag.item),
+           page < merged.pages.count, index < merged.pages[page].count {
+            merged.pages[page][index] = .blank(UUID().uuidString)
+        }
         let folder: String
         if case .folder(let id) = target {
             merged.remove(drag.item)

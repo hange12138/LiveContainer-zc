@@ -813,30 +813,15 @@ static CGFloat LCSplitRatio = 0.5;
     }
     if (index == NSNotFound) return;
     if (!self.lightsExpanded) return;
-    // Ignore another tap while this one is popping and about to run.
-    for (UIButton *button in self.trafficButtons) {
-        button.userInteractionEnabled = NO;
+    // The control acts on the tap itself: the pop is a flourish on the dot,
+    // not a wait before the window closes or minimizes. The action runs on
+    // the next turn of the run loop only so the pop has a frame to start in.
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        [self bounceTrafficLightAtIndex:index];
     }
-    if (UIAccessibilityIsReduceMotionEnabled()) {
-        [self performTrafficLightActionAtIndex:index];
-        if (self.lightsExpanded) {
-            for (UIButton *button in self.trafficButtons) {
-                button.userInteractionEnabled = YES;
-            }
-        }
-        return;
-    }
-    [self bounceTrafficLightAtIndex:index];
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        [strongSelf performTrafficLightActionAtIndex:index];
-        if (strongSelf.lightsExpanded) {
-            for (UIButton *button in strongSelf.trafficButtons) {
-                button.userInteractionEnabled = YES;
-            }
-        }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf performTrafficLightActionAtIndex:index];
     });
 }
 

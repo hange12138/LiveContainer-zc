@@ -301,10 +301,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// window shrank away before the finger had travelled. The opposite-side
     /// anchor below keeps the shrink drifting in the swipe direction.
     private let spanFraction: CGFloat = 0.48
-    /// How gently the shrink starts: 1 tracks the finger exactly, above that
-    /// the first part of the swipe barely moves the screen and the last part
-    /// brings it home over the same total travel.
-    private let shrinkEase: CGFloat = 1.8
     private let anchorFraction: CGFloat = 0.78
     private var hasLocation = false
     private var startTimestamp: TimeInterval = 0
@@ -434,22 +430,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
         let span = width * spanFraction
-        // The shrink eases in instead of tracking the finger one-to-one: a
-        // short swipe used to take the screen most of the way to the icon, so
-        // it felt like racing ahead of the hand. The start of the swipe now
-        // barely shrinks at all, and the same full travel brings it home.
+        // One-to-one with the finger from the first point of the swipe to the
+        // last: the screen shrinks as much as the hand has travelled and no
+        // faster. An eased start was tried and read as lagging behind.
         let progress = min(max(travel / span, 0), 1)
-        let shrink = pow(progress, shrinkEase)
-        currentScale = max(0.02, 1 - shrink)
+        currentScale = max(0.02, 1 - progress)
         // Keep the anchor on the opposite side while the shrink follows the
         // finger vertically, so the screen travels toward the swipe direction.
         let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
-            // The rate the eased shrink changes at this point of the swipe.
-            let rate = shrinkEase * pow(max(progress, 0.0001), shrinkEase - 1)
-            currentVelocity = -(speed / span) * rate
+            currentVelocity = -(speed / span)
         }
         if !hasBegun {
             hasBegun = true

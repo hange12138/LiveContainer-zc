@@ -179,7 +179,9 @@ private struct HomeFolderFormationGhostView: View {
                     .frame(width: metrics.iconSize, height: metrics.iconSize)
                     .homeFolderGlass(cornerRadius: metrics.iconCornerRadius)
                     .scaleEffect(settled ? ghost.glassEndScale : ghost.glassStartScale)
-                    .position(settled ? ghost.endCenter : ghost.startCenter)
+                    // Stays on the tile the folder takes: only its size
+                    // shrinks, so the folder never slides about while it forms.
+                    .position(ghost.startCenter)
             }
             HomeIconContent(item: ghost.item, app: app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
                 .frame(width: metrics.iconSize, height: metrics.iconSize)
