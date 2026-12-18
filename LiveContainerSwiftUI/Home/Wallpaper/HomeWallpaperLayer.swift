@@ -145,15 +145,39 @@ final class HomeWallpaperLayer {
     /// opening Settings from inside the folder scales it with the wallpaper
     /// rather than with the Settings icon. The blur is lighter than the old
     /// double material + blur, like iOS 27's open folder.
-    func prepareFolderBackdrop() {
+    func prepareFolderBackdrop(excluding excluded: CGRect? = nil) {
         guard let window, window.bounds.width > 0, window.bounds.height > 0 else { return }
         let bounds = window.bounds
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        let wallpaper = imageView.image
         let snapshot = renderer.image { _ in
             window.drawHierarchy(in: bounds, afterScreenUpdates: false)
+            // 打开文件夹时桌面上的那个文件夹图标/名字不应该出现在模糊背景里，
+            // 否则大文件夹、2x1、1x2 的模糊快照里还会看到一个桌面文件夹。
+            if let excluded, let wallpaper, let cg = UIGraphicsGetCurrentContext() {
+                let clipped = excluded.intersection(bounds)
+                guard !clipped.isNull, !clipped.isEmpty else { return }
+                cg.saveGState()
+                cg.clip(to: clipped)
+                let imageSize = wallpaper.size
+                guard imageSize.width > 0, imageSize.height > 0 else {
+                    cg.restoreGState()
+                    return
+                }
+                let scale = max(bounds.width / imageSize.width, bounds.height / imageSize.height)
+                let drawSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+                let origin = CGPoint(x: (bounds.width - drawSize.width) / 2,
+                                     y: (bounds.height - drawSize.height) / 2)
+                wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
+                if isDimmed {
+                    UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
+                    cg.fill(clipped)
+                }
+                cg.restoreGState()
+            }
         }
         guard let picture = snapshot.cgImage else { return }
         let input = CIImage(cgImage: picture)

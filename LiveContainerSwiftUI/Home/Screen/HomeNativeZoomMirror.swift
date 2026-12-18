@@ -328,7 +328,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
-        let span = width * 0.55
+        let span = width * 0.48
         currentScale = max(0.02, 1 - travel / span)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
@@ -344,6 +344,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         if hasBegun, state == .began || state == .changed {
+            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭会按
+            // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
+            // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
+            if let window {
+                let span = max(window.bounds.width, 320) * 0.48
+                let travel = abs(latestPoint.x - startPoint.x)
+                let progress = travel / span
+                if progress >= 0.26 {
+                    let minimumVelocity: CGFloat = progress >= 0.42 ? 4.6 : 3.2
+                    if currentVelocity > -minimumVelocity {
+                        currentVelocity = -minimumVelocity
+                    }
+                }
+            }
             state = .ended
         }
         clearTracking()

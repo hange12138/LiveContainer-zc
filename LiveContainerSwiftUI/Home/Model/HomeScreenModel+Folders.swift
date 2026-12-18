@@ -20,8 +20,18 @@ extension HomeScreenModel {
         }
         isFolderLetOut = false
         // Picture the Home Screen before the folder covers it: the snapshot
-        // becomes the folder's blurred backdrop in the window layer.
-        HomeWallpaperLayer.shared.prepareFolderBackdrop()
+        // becomes the folder's blurred backdrop in the window layer. Cut the
+        // opening folder's own tile/name out of the snapshot so a large/wide/
+        // tall folder doesn't remain visible in the blurred desktop behind.
+        let excluded: CGRect? = iconFrame(of: .folder(id)).map { frame in
+            CGRect(
+                x: frame.minX - 24,
+                y: frame.minY - 6,
+                width: frame.width + 48,
+                height: frame.height + HomeDesign.labelSpacing + HomeDesign.labelLineHeight + 12
+            )
+        }
+        HomeWallpaperLayer.shared.prepareFolderBackdrop(excluding: excluded)
         if openFolderID == id && !isFolderShown {
             withAnimation(HomeDesign.folderZoom) {
                 isFolderShown = true
