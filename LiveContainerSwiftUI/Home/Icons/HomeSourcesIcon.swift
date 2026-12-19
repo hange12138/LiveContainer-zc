@@ -65,22 +65,33 @@ struct HomeSourcesCountBadge: View {
     let count: Int
     let iconSize: Double
 
-    // iOS 27 badge: red circle for a single digit, capsule for 2+ digits,
-    // about 30% of the icon's width, system red with a subtle rim.
-    private var diameter: Double { max(iconSize * 0.30, 17) }
+    /// iOS Home Screen notification badge: about 38% of the icon's width,
+    /// at least 22pt across, bold digits inside.
+    static func diameter(iconSize: Double) -> Double { max(iconSize * 0.38, 22) }
+
+    /// The badge's laid-out size, so the long-press preview shape can include
+    /// the whole badge instead of clipping half of it at the icon's corner.
+    static func badgeSize(count: Int, iconSize: Double) -> CGSize {
+        let d = diameter(iconSize: iconSize)
+        guard count > 9 else { return CGSize(width: d, height: d) }
+        let chars = count > 99 ? 3.0 : 2.0
+        let width = max(d, chars * d * 0.60 + d * 0.44)
+        return CGSize(width: width, height: d)
+    }
+
+    private var diameter: Double { Self.diameter(iconSize: iconSize) }
 
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: diameter * 0.58, weight: .semibold, design: .rounded))
+            .font(.system(size: diameter * 0.60, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.horizontal, count > 9 ? diameter * 0.24 : 0)
+            .padding(.horizontal, count > 9 ? diameter * 0.22 : 0)
             .frame(minWidth: diameter, minHeight: diameter)
             .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule(style: .continuous))
             .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
             .shadow(color: Color.black.opacity(0.18), radius: 1.2, y: 0.6)
-            .offset(x: iconSize * 0.04, y: -iconSize * 0.04)
             .accessibilityLabel("lc.sources.segment.updatesWithCount".localizeWithFormat(Int64(count)))
     }
 }

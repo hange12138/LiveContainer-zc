@@ -301,14 +301,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// window shrank away before the finger had travelled. The opposite-side
     /// anchor below keeps the shrink drifting in the swipe direction.
     private let spanFraction: CGFloat = 0.48
-    private let anchorFraction: CGFloat = 0.78
-    /// How gently the shrink eases in and how far it may go while the finger
-    /// is down. With the anchor on the opposite side, the screen edge moves by
-    /// anchorFraction * shrink * width; keeping shrink at
-    /// (spanFraction / anchorFraction) * progress^shrinkEase makes that edge
-    /// move no faster than the finger at any point, and match it at the end of
-    /// the travel, so the whole swipe stays controlled instead of racing away.
-    private let shrinkEase: CGFloat = 1.8
+    /// Pivot the shrink on the side the swipe is heading towards. 0.78 pinned
+    /// too much of the screen to the far edge and threw it across; 0.62 keeps
+    /// that side shrinking a little slower than the leading edge without
+    /// swinging the whole screen over.
+    private let anchorFraction: CGFloat = 0.62
     private var hasLocation = false
     private var startTimestamp: TimeInterval = 0
     private var startEdge: Edge?
@@ -403,7 +400,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
-        currentTranslation = CGPoint(x: dx, y: dy)
+        // Do NOT feed the finger's horizontal travel as a translation: the
+        // native dismiss interaction already moves the view from the scale
+        // around reportedPoint, so passing translation too made the screen
+        // move by BOTH the pivot shrink and the finger travel — it raced off
+        // toward the far side around the middle of the swipe.
+        currentTranslation = .zero
         switch edge {
         case .right:
             guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
@@ -436,22 +438,21 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
-        let span = width * spanFraction
-        // A slow, eased shrink whose screen-edge movement never outruns the
-        // finger: the hand leads and the screen closes the gap smoothly over
-        // the whole travel instead of overtaking it early on.
-        let progress = min(max(travel / span, 0), 1)
-        let gain = spanFraction / anchorFraction
-        let shrink = gain * pow(progress, shrinkEase)
-        currentScale = max(0.02, 1 - shrink)
+        // With translation at zero, the leading screen edge moves by
+        // anchorFraction * width * (1 - scale). Setting the shrink to
+        // travel / (width * anchorFraction) makes that edge move exactly with
+        // the finger at every point of the swipe: no easing surge and no
+        // running ahead. A full shrink is reached after sweeping the anchor
+        // span, while release thresholds still use the finger's old span.
+        let anchorSpan = width * anchorFraction
+        currentScale = max(0.02, 1 - travel / anchorSpan)
         // Keep the anchor on the opposite side while the shrink follows the
         // finger vertically, so the screen travels toward the swipe direction.
         let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
-            let rate = gain * shrinkEase * pow(max(progress, 0.0001), shrinkEase - 1)
-            currentVelocity = -(speed / span) * rate
+            currentVelocity = -(speed / anchorSpan)
         }
         if !hasBegun {
             hasBegun = true

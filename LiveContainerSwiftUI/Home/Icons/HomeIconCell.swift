@@ -117,7 +117,7 @@ struct HomeIconCell: View {
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
-        .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
+        .contentShape(.contextMenuPreview, previewShape)
         // Keep the same views attached in and out of edit mode. Switching
         // between `content.contextMenu { ... }` and plain `content` made
         // SwiftUI rebuild the whole icon when edit mode began, which recreated
@@ -206,6 +206,15 @@ struct HomeIconCell: View {
     /// How big the icon shows while a dragged icon hovers over it to go in: a
     /// folder grows to take it, and an app or Settings shrinks into the glass
     /// of the folder the two would make.
+    /// The lifted long-press preview of this icon; the Sources icon enlarges
+    /// its shape to keep its update badge whole.
+    private var previewShape: HomeIconPreviewShape {
+        let badgeCount = item == .sources ? NCSourceUpdateMonitor.shared.badgeCount : 0
+        return HomeIconPreviewShape(iconSize: metrics.iconSize,
+                                    cornerRadius: metrics.iconCornerRadius,
+                                    badgeCount: badgeCount)
+    }
+
     private func mergeScale(_ isMergeTarget: Bool) -> Double {
         guard isMergeTarget else {
             return 1
