@@ -59,7 +59,7 @@ final class HomeEdgeDebug {
     }
 
     /// 每帧都会调用，内部节流，避免手势期间掉帧。
-    func record(gesture: UIPinchGestureRecognizer, target: AnyObject) {
+    func record(gesture: UIGestureRecognizer, target: AnyObject) {
         guard Self.isEnabled else { return }
         let now = CACurrentMediaTime()
         guard now - lastFlush >= 0.04 else { return }
@@ -69,9 +69,13 @@ final class HomeEdgeDebug {
         let view = gesture.view
         let inView = gesture.location(in: view)
         let inWindow = view.map { gesture.location(in: $0.window) } ?? inView
-        let translation = gesture.translation(in: view)
-        let scale = gesture.scale
-        let velocity = gesture.velocity
+        // 被探针拦下的是系统自己的 `_UITransformGestureRecognizer`，它既不是
+        // UIPinchGestureRecognizer 也不一定是 UIPanGestureRecognizer，所以
+        // 这些量都按选择器读，读不到就记成 -1。
+        let translation = pointValue(gesture, "translation") ?? CGPoint(x: -1, y: -1)
+        let pinch = gesture as? UIPinchGestureRecognizer
+        let scale = pinch?.scale ?? -1
+        let velocity = pinch?.velocity ?? -1
         let size = view?.bounds.size ?? .zero
         let mirrored = isMirrored(gesture)
         let cls = String(describing: object_getClass(target) ?? NSObject.self)
@@ -112,7 +116,14 @@ final class HomeEdgeDebug {
     }
 
     /// 系统私有手势可能对 y 做了翻转，这里读它真实的 `_transform`。
-    private func isMirrored(_ gesture: UIPinchGestureRecognizer) -> Bool {
+    private func pointValue(_ gesture: UIGestureRecognizer, _ name: String) -> CGPoint? {
+        let selector = NSSelectorFromString(name)
+        guard gesture.responds(to: selector),
+              let value = gesture.value(forKey: name) as? NSValue else { return nil }
+        return value.cgPointValue
+    }
+
+    private func isMirrored(_ gesture: UIGestureRecognizer) -> Bool {
         let selector = NSSelectorFromString("_transform")
         guard gesture.responds(to: selector),
               let boxed = gesture.perform(selector)?.takeUnretainedValue(),
@@ -187,9 +198,9 @@ final class HomeEdgeDebug {
         guard let method = class_getInstanceMethod(cls, action) else { return }
         hookedKeys.insert(key)
 
-        typealias Hook = @convention(c) (AnyObject, Selector, UIPinchGestureRecognizer) -> Void
+        typealias Hook = @convention(c) (AnyObject, Selector, UIGestureRecognizer) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Hook.self)
-        let block: @convention(block) (AnyObject, UIPinchGestureRecognizer) -> Void = { object, gesture in
+        let block: @convention(block) (AnyObject, UIGestureRecognizer) -> Void = { object, gesture in
             MainActor.assumeIsolated {
                 HomeEdgeDebug.shared.record(gesture: gesture, target: object)
             }
