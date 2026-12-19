@@ -77,7 +77,6 @@ final class HomeNativeZoomMirror {
         gesture.delaysTouchesBegan = false
         gesture.delegate = gestureDelegate
         gesture.driverWindow = window
-        gesture.coordinateView = presentedController?.view ?? window
         gesture.systemPinch = source
         nativePinch = source
         for pair in pairs {
@@ -299,17 +298,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
     /// little too while the near side leads.
     private var reportedPoint: CGPoint = .zero
-    /// Pivot the shrink on the edge the swipe starts from. With a shrink of
-    /// one screen-width the fitted translation then equals the finger travel
-    /// for the entire swipe, keeping the leading edge under the finger and
-    /// the far edge pinned inside the screen, instead of the translation
-    /// saturating a sixth of the way across.
-    private func anchorX(for edge: Edge, width: CGFloat) -> CGFloat {
+    /// Pivot the shrink slightly in from the leading edge so the fitted
+    /// translation keeps the whole screen inside all the way across while
+    /// still leaving room to move the pinch centroid inward on release,
+    /// matching the release displacement the native interaction reads as
+    /// commit progress.
+    private func dragAnchorX(for edge: Edge, width: CGFloat) -> CGFloat {
+        edge == .left ? width * 0.25 : width * 0.75
+    }
+    /// Pivot at release: moved 0.25 screen-widths inward from the drag anchor.
+    private func releaseAnchorX(for edge: Edge, width: CGFloat) -> CGFloat {
         edge == .left ? 0 : width
     }
-    /// View whose flipped coordinate space the native zoom interaction reads
-    /// translation in.
-    weak var coordinateView: UIView?
     private var hasLocation = false
     private var startTimestamp: TimeInterval = 0
     private var startEdge: Edge?
@@ -390,7 +390,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         startPoint = point
         startTimestamp = touch.timestamp
         let startWidth = max(window.bounds.width, 320)
-        let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
+        let anchorX = dragAnchorX(for: startEdge ?? .left, width: startWidth)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
@@ -409,13 +409,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let dy = point.y - startPoint.y
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
-        let anchorX = anchorX(for: edge, width: width)
-        // The native zoom interaction moves the screen opposite the pinch
-        // centroid vertically in this presentation. Mirror the finger's
-        // vertical offset around where it started so the screen follows the
-        // hand up and down in the same direction.
-        let mirroredY = min(max(startPoint.y - dy, 0), height)
-        reportedPoint = CGPoint(x: anchorX, y: mirroredY)
+        let anchorX = dragAnchorX(for: edge, width: width)
+        // Vertical following is carried by translation (the native zoom
+        // negates its y); keep the centroid steady at the touch-down y.
+        reportedPoint = CGPoint(x: anchorX, y: startPoint.y)
 
         let isHorizontal: Bool
         switch edge {
@@ -494,10 +491,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
     }
 
-    /// Horizontal translation that keeps the scaled screen inside the display
-    /// with a small margin. Vertical following comes from the mirrored pinch
-    /// centroid, so the translation stays purely horizontal to avoid opposing
-    /// the centroid's vertical motion.
+    /// Translation that keeps the scaled screen inside the display with a
+    /// small margin. Horizontal translation is in window space; the native
+    /// zoom negates translation.y, so y is emitted as the negated finger
+    /// offset and clamped by where the scaled screen would actually land.
     private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
                                    anchorX: CGFloat, anchorY: CGFloat,
                                    width: CGFloat, height: CGFloat) -> CGPoint {
@@ -505,7 +502,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
-        return CGPoint(x: x, y: 0)
+
+        let marginY = height * 0.015
+        let scaledHalf = height * scale / 2
+        // Scaled-center with zero translation, then negated by the native zoom.
+        let center0 = anchorY * (1 - scale) + scaledHalf
+        let minT = center0 + scaledHalf - height + marginY
+        let maxT = center0 - scaledHalf - marginY
+        let wanted = -dy
+        let y = minT <= maxT ? min(max(wanted, minT), maxT) : 0
+        return CGPoint(x: x, y: y)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -528,27 +534,37 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 let travel = abs(latestPoint.x - startPoint.x)
                 let commitTravel = max(8, width * 0.02)
                 let outward: CGFloat = edge == .left ? 1 : -1
-                let baseAnchorX = anchorX(for: edge, width: width)
+                let baseAnchorX = dragAnchorX(for: edge, width: width)
                 if travel >= commitTravel {
-                    let releaseAnchorX = baseAnchorX + outward * width * 0.5
+                    // The native dismiss interaction judges completion from
+                    // how far the pinch centroid moved on release (3.8.88.12
+                    // finished because its centroid jumped inward to the
+                    // finger, while all fixed-centroid releases bounced).
+                    // Move the centroid 0.25 screen-widths inward and refit
+                    // horizontal translation to the new pivot, which keeps
+                    // the scaled screen pinned at the same in-screen bounds.
+                    if currentScale > 0.6 {
+                        currentScale = 0.6
+                    }
+                    let releaseX = releaseAnchorX(for: edge, width: width)
                     currentTranslation = fittedTranslation(
                         dx: outward * width,
-                        dy: 0,
+                        dy: latestPoint.y - startPoint.y,
                         scale: currentScale,
-                        anchorX: releaseAnchorX,
-                        anchorY: reportedPoint.y,
+                        anchorX: releaseX,
+                        anchorY: startPoint.y,
                         width: width,
                         height: height
                     )
-                    reportedPoint = CGPoint(x: releaseAnchorX, y: reportedPoint.y)
+                    reportedPoint = CGPoint(x: releaseX, y: startPoint.y)
                     currentVelocity = min(currentVelocity, -8.0)
-                    // Deliver one changed update with the displaced centroid
-                    // while the state is still `.changed`, then end normally.
+                    // Deliver one changed update with the release centroid
+                    // and values while the state is still `.changed`, then end.
                     for pair in systemTargets {
                         (pair.target as? NSObject)?.perform(pair.action, with: self)
                     }
                 } else {
-                    reportedPoint = CGPoint(x: baseAnchorX, y: reportedPoint.y)
+                    reportedPoint = CGPoint(x: baseAnchorX, y: startPoint.y)
                 }
             } else {
                 reportedPoint = latestPoint
@@ -585,23 +601,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     // `_UITransformGestureRecognizer` 的 handlePinch: 会读取 translation / rotation
     // 等组合手势属性；补上这些 selector，避免 unrecognized selector 崩溃。
     @objc var translation: CGPoint {
-        get { translation(in: coordinateView) }
+        get { currentTranslation }
         set { currentTranslation = newValue }
     }
 
     @objc func translationInView(_ view: UIView?) -> CGPoint {
-        translation(in: view)
-    }
-
-    /// Reports the translation in the requested view's coordinate space. The
-    /// SwiftUI-hosted Settings/Sources view is vertically flipped, so returning
-    /// the window-space y directly made the zoomed screen move opposite the
-    /// finger vertically while horizontal movement stayed correct.
-    private func translation(in view: UIView?) -> CGPoint {
-        guard let window, let view, view !== window else { return currentTranslation }
-        let origin = window.convert(CGPoint.zero, to: view)
-        let moved = window.convert(currentTranslation, to: view)
-        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        currentTranslation
     }
 
     @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {

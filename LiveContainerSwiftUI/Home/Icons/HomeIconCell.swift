@@ -219,7 +219,8 @@ struct HomeIconCell: View {
         let badgeCount = item == .sources ? NCSourceUpdateMonitor.shared.badgeCount : 0
         return HomeIconPreviewShape(iconSize: metrics.iconSize,
                                     cornerRadius: metrics.iconCornerRadius,
-                                    badgeCount: badgeCount)
+                                    badgeCount: badgeCount,
+                                    includesBelowIconSpace: !showsLabel)
     }
 
     private func mergeScale(_ isMergeTarget: Bool) -> Double {

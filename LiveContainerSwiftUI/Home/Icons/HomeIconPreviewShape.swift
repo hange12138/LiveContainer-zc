@@ -15,10 +15,16 @@ struct HomeIconPreviewShape: Shape {
     /// A count badge drawn over the icon's top-trailing corner, which the
     /// preview must include or the menu clip cuts half of it off.
     var badgeCount: Int = 0
+    /// Includes the empty label-height below the icon in the preview's bounds,
+    /// so lifting the snapshot from the dock does not raise the visible icon.
+    var includesBelowIconSpace = false
 
     func path(in rect: CGRect) -> Path {
         let icon = CGRect(x: rect.midX - iconSize / 2, y: rect.minY, width: iconSize, height: iconSize)
         var path = Path(roundedRect: icon, cornerRadius: cornerRadius)
+        if includesBelowIconSpace {
+            path.addRect(CGRect(x: icon.minX, y: icon.minY, width: iconSize, height: rect.height))
+        }
         if badgeCount > 0 {
             let size = HomeSourcesCountBadge.badgeSize(count: badgeCount, iconSize: iconSize)
             let outset = HomeSourcesCountBadge.outset(iconSize: iconSize)
