@@ -38,6 +38,11 @@ struct HomeIconCell: View {
     /// iPad dock that holds more than fit across it. Its minus badge shrinks
     /// with it, as SpringBoard scales an icon's close box with its content.
     var contentScale = 1.0
+    /// Reserve the empty label area under the icon even when the name is
+    /// hidden, as dock icons do. The taller bounds keep the system's
+    /// context-menu preview anchored like a page icon's instead of lifting
+    /// the bare icon upward out of the dock.
+    var reservesLabelSpace = false
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
@@ -117,6 +122,9 @@ struct HomeIconCell: View {
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
+        .frame(width: metrics.iconSize,
+               height: reservesLabelSpace ? metrics.cellHeight : metrics.iconSize,
+               alignment: .top)
         .contentShape(.contextMenuPreview, previewShape)
         // Keep the same views attached in and out of edit mode. Switching
         // between `content.contextMenu { ... }` and plain `content` made
@@ -200,7 +208,9 @@ struct HomeIconCell: View {
     /// The icon's center in this view, which it grows and shrinks and
     /// jiggles around.
     private var iconAnchor: UnitPoint {
-        showsLabel ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight) : .center
+        showsLabel || reservesLabelSpace
+            ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight)
+            : .center
     }
 
     /// How big the icon shows while a dragged icon hovers over it to go in: a

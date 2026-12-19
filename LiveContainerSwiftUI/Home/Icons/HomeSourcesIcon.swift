@@ -99,7 +99,7 @@ struct HomeSourcesCountBadge: View {
 
     /// How far outside the icon's top-trailing corner the badge sits, as
     /// before the size change.
-    static let outsetFraction = 0.06
+    static let outsetFraction = 0.08
 }
 
 /// The iOS 27 App Store (Sources) icon, bundled as real artwork in light and

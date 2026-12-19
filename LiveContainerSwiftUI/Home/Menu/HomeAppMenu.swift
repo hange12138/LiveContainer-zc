@@ -48,13 +48,13 @@ struct HomeAppMenu: View {
 
         Section {
             Menu {
-                Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
                 if SharedModel.isPhone {
                     // An iPhone has no windows: an app with multitasking fills
                     // the screen, or a half of the split screen.
                     Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
                         .disabled(!model.canOpenInSplitScreen(app))
                 }
+                Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
                 // A 32-bit app always opens with JIT.
                 Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
                     .disabled(app.uiIs32bit)

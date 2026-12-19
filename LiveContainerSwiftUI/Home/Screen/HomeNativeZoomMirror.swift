@@ -397,20 +397,32 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
               let point = point(of: touch), let window, let edge = startEdge else { return }
         latestPoint = point
         let time = touch.timestamp
-
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
-        // The native dismiss interaction uses this translation to make the
-        // view follow the finger; without it the screen only shrank around
-        // itself and stopped following the hand. What made it race away was
-        // an equally large pivot shrink on top of this travel, so the shrink
-        // below is kept small and constant.
-        currentTranslation = CGPoint(x: dx, y: dy)
+        let width = max(window.bounds.width, 320)
+        let height = max(window.bounds.height, 320)
+        let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
+        reportedPoint = CGPoint(x: anchorX, y: point.y)
+
+        let isHorizontal: Bool
         switch edge {
         case .right:
-            guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
+            isHorizontal = dx < -3 && abs(dx) > abs(dy) * 0.8
         case .left:
-            guard dx > 3, abs(dx) > abs(dy) * 0.8 else { return }
+            isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
+        }
+        if !isHorizontal {
+            if hasBegun {
+                // Keep following vertical finger motion, and keep the fitted
+                // translation so the screen never leaves the display.
+                currentTranslation = fittedTranslation(dx: dx, dy: dy,
+                                                       scale: currentScale,
+                                                       anchorX: anchorX, anchorY: point.y,
+                                                       width: width, height: height)
+            } else {
+                currentTranslation = CGPoint(x: dx, y: dy)
+            }
+            return
         }
 
         if !hasBegun {
@@ -429,6 +441,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 造成系统关闭交互跳一下。
             let travelNow = abs(dx)
             if time - startTimestamp < 0.045 && travelNow < 16 {
+                currentTranslation = CGPoint(x: dx, y: dy)
                 return
             }
         }
@@ -437,18 +450,21 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.removeAll { time - $0.time > 0.1 }
 
         let travel = abs(dx)
-        let width = max(window.bounds.width, 320)
         // Constant, modest shrink: the screen follows the finger through the
         // translation, and the pivot adds a steady fraction of opposite-side
-        // drift (about a quarter more than the finger travel) for the whole
-        // swipe. A finger-distance ease or larger span made the drift and
-        // pivot accelerate halfway through, which read as running away.
+        // drift for the whole swipe.
         let shrinkPerWidth: CGFloat = 0.9
         currentScale = max(0.22, 1 - travel / width * shrinkPerWidth)
-        // Keep the anchor on the opposite side while the shrink follows the
-        // finger vertically, so the screen travels toward the swipe direction.
-        let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
-        reportedPoint = CGPoint(x: anchorX, y: point.y)
+        // The system applies the shrink around the pivot and then adds the
+        // translation. Left unbounded, translation + pivot push the whole
+        // screen off the display halfway through a long swipe, which also
+        // made the release bounce. Fit the translation to the remaining room
+        // so even the smallest style stays wholly on screen, pinned near the
+        // far side, while still following the finger as far as it can.
+        currentTranslation = fittedTranslation(dx: dx, dy: dy,
+                                               scale: currentScale,
+                                               anchorX: anchorX, anchorY: point.y,
+                                               width: width, height: height)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
             currentVelocity = -(speed / width) * shrinkPerWidth
@@ -459,6 +475,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         } else if state == .began || state == .changed {
             state = .changed
         }
+    }
+
+    /// Translation that keeps the transformed screen (pivot at `anchorX`,
+    /// `anchorY`, scaled by `scale`) inside the display with a small margin.
+    private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
+                                   anchorX: CGFloat, anchorY: CGFloat,
+                                   width: CGFloat, height: CGFloat) -> CGPoint {
+        let marginX = width * 0.02
+        let minX = marginX - anchorX * (1 - scale)
+        let maxX = (width - anchorX) * (1 - scale) - marginX
+        let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
+        let marginY = height * 0.015
+        let minY = marginY - anchorY * (1 - scale)
+        let maxY = (height - anchorY) * (1 - scale) - marginY
+        let y = minY <= maxY ? min(max(dy, minY), maxY) : (minY + maxY) / 2
+        return CGPoint(x: x, y: y)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -494,10 +526,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     currentVelocity = min(currentVelocity, -5.4)
                 }
             }
-            // On release the completion animation starts from where the finger
-            // let go, as it did with the finger-following location, so the
-            // return to the icon stays natural.
-            reportedPoint = latestPoint
+            // Keep the release pivot on the same opposite-side anchor used
+            // during the drag: jumping it to the finger at release nudged the
+            // geometry right as the system judged whether to finish.
+            if let window, let edge = startEdge {
+                let width = max(window.bounds.width, 320)
+                let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
+                reportedPoint = CGPoint(x: anchorX, y: latestPoint.y)
+            } else {
+                reportedPoint = latestPoint
+            }
             state = .ended
         }
         clearTracking()

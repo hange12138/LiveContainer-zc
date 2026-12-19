@@ -1616,7 +1616,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "以小窗打开"
+            "value": "小窗打开"
           }
         }
       }
@@ -36424,13 +36424,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in Window"
+            "value": "Open Maximized"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在窗口中打开"
+            "value": "最大化打开"
           }
         }
       }
@@ -38780,13 +38780,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Settings goes back in the dock, and the apps go back on the pages in the order you added them."
+            "value": "Settings and Sources go back in the dock, and the apps go back on the pages in the order you added them."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“设置”会回到程序坞，App 会按你添加的顺序回到各个页面。"
+            "value": "“设置和应用源”会回到程序坞，App会按添加的顺序回到各个页面。"
           }
         }
       }
