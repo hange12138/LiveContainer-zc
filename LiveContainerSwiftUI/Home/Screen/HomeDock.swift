@@ -68,14 +68,15 @@ struct HomeDock: View {
             ForEach(model.dockPlacements) { placement in
                 let center = phoneCenter(of: placement.slot, contents: contents)
                 cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
-                    // Place with an offset, not `.position`: `.position` gives
-                    // the cell a screen-sized layout frame, so UIKit anchored
-                    // its context-menu preview near the middle of the display
-                    // instead of over the dock slot. Align the top of the
-                    // cell's icon (not the whole label-tall cell) with the
-                    // dock slot.
-                    .offset(x: center.x - iconMetrics.cellWidth / 2,
-                            y: center.y - iconMetrics.iconSize / 2)
+                    // Place with padding, not `.position` or `.offset`: the
+                    // context menu anchors its preview to the cell's *layout*
+                    // frame. `.position` hands every cell a screen-sized
+                    // frame and `.offset` only moves the rendering, both of
+                    // which anchored the preview near the top of the display
+                    // instead of over the dock slot. Padding puts the cell's
+                    // own frame where the icon really is.
+                    .padding(.leading, center.x - iconMetrics.cellWidth / 2)
+                    .padding(.top, center.y - iconMetrics.iconSize / 2)
             }
         }
     }
@@ -135,8 +136,8 @@ struct HomeDock: View {
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
                         .padDockReflowing { icon in
                             let center = place(at: placement.slot.dockIndex, in: dock)
-                            icon.offset(x: center.x - iconMetrics.cellWidth / 2,
-                                        y: center.y - iconMetrics.iconSize / 2)
+                            icon.padding(.leading, center.x - iconMetrics.cellWidth / 2)
+                                .padding(.top, center.y - iconMetrics.iconSize / 2)
                         }
                 }
             }
@@ -144,12 +145,12 @@ struct HomeDock: View {
             row(at: dock.recentsOrigin) {
                 ForEach(Array(recents.enumerated()), id: \.element) { index, item in
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
-                        .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                         .padDockReflowing { icon in
                             let center = place(at: index, in: dock)
-                            icon.offset(x: center.x - iconMetrics.cellWidth / 2,
-                                        y: center.y - iconMetrics.iconSize / 2)
+                            icon.padding(.leading, center.x - iconMetrics.cellWidth / 2)
+                                .padding(.top, center.y - iconMetrics.iconSize / 2)
                         }
+                        .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                 }
             }
         }

@@ -34,6 +34,9 @@ final class HomeNativeZoomMirror {
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
+        if HomeEdgeDebug.isEnabled {
+            HomeEdgeDebug.shared.ensureVisible()
+        }
         if installedWindow === window, isInstalledFlag { return true }
         if window !== installedWindow { remove() }
         Self.active = self
@@ -83,6 +86,9 @@ final class HomeNativeZoomMirror {
             gesture.addTarget(pair.target, action: pair.action)
         }
         gesture.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
+        if HomeEdgeDebug.isEnabled {
+            for pair in pairs { HomeEdgeDebug.hookDismiss(target: pair.target, action: pair.action) }
+        }
         window.addGestureRecognizer(gesture)
         driver = gesture
         installedWindow = window
@@ -427,8 +433,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // translation so the screen never leaves the display.
                 currentTranslation = fittedTranslation(dx: dx, dy: dy,
                                                        scale: currentScale,
-                                                       anchorX: anchorX, anchorY: point.y,
+                                                       anchorX: anchorX, anchorY: startPoint.y,
                                                        width: width, height: height)
+                publishDebugState()
             } else {
                 currentTranslation = CGPoint(x: dx, y: dy)
             }
@@ -483,6 +490,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let speed = outward / (last.time - first.time)
             currentVelocity = -(speed / width) * shrinkPerWidth
         }
+        publishDebugState()
         if !hasBegun {
             hasBegun = true
             if state == .possible { state = .began }
@@ -503,15 +511,48 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
 
-        let marginY = height * 0.015
         let scaledHalf = height * scale / 2
         // Scaled-center with zero translation, then negated by the native zoom.
         let center0 = anchorY * (1 - scale) + scaledHalf
-        let minT = center0 + scaledHalf - height + marginY
-        let maxT = center0 - scaledHalf - marginY
+        // No inner margin: the only real requirement is that the card stays
+        // wholly on screen, and a margin shrank the usable range to nothing
+        // while the screen is still nearly full size (3.8.88.18 then pinned y
+        // at 0 and the card stopped following the finger at all).
+        let minT = center0 + scaledHalf - height
+        let maxT = center0 - scaledHalf
         let wanted = -dy
-        let y = minT <= maxT ? min(max(wanted, minT), maxT) : 0
+        let y: CGFloat
+        if minT <= maxT {
+            y = min(max(wanted, minT), maxT)
+        } else {
+            y = wanted * 0.5
+        }
         return CGPoint(x: x, y: y)
+    }
+
+    private func publishDebugState() {
+        guard HomeEdgeDebug.isEnabled else { return }
+        HomeEdgeDebug.shared.driverLine = String(
+            format: "s %.3f t(%.0f,%.0f) c(%.0f,%.0f) v %.2f",
+            currentScale, currentTranslation.x, currentTranslation.y,
+            reportedPoint.x, reportedPoint.y, currentVelocity
+        )
+    }
+
+    /// 用户要的是"滑一点松手就收起"，而系统捏合关闭的完成判定至今没有被
+    /// 摸清（12 版能收、13–18 全回弹）。诊断包先按参数提交一次，若系统在
+    /// 250ms 内没有自己收，就直接对它正在呈现的控制器发起 dismiss —— 走的
+    /// 仍是 zoom 转场，不是自写动画。
+    private func scheduleFallbackDismiss() {
+        guard let target = presentedController else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            if target.presentingViewController != nil || target.view.window != nil {
+                HomeEdgeDebug.shared.markFallback()
+                target.dismiss(animated: true)
+            } else {
+                HomeEdgeDebug.shared.markNativeClosed()
+            }
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -543,9 +584,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     // Move the centroid 0.25 screen-widths inward and refit
                     // horizontal translation to the new pivot, which keeps
                     // the scaled screen pinned at the same in-screen bounds.
-                    if currentScale > 0.6 {
-                        currentScale = 0.6
-                    }
                     let releaseX = releaseAnchorX(for: edge, width: width)
                     currentTranslation = fittedTranslation(
                         dx: outward * width,
@@ -563,6 +601,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     for pair in systemTargets {
                         (pair.target as? NSObject)?.perform(pair.action, with: self)
                     }
+                    publishDebugState()
+                    scheduleFallbackDismiss()
                 } else {
                     reportedPoint = CGPoint(x: baseAnchorX, y: startPoint.y)
                 }
