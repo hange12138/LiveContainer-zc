@@ -410,7 +410,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
         let anchorX = anchorX(for: edge, width: width)
-        reportedPoint = CGPoint(x: anchorX, y: point.y)
+        // The native zoom interaction moves the screen opposite the pinch
+        // centroid vertically in this presentation. Mirror the finger's
+        // vertical offset around where it started so the screen follows the
+        // hand up and down in the same direction.
+        let mirroredY = min(max(startPoint.y - dy, 0), height)
+        reportedPoint = CGPoint(x: anchorX, y: mirroredY)
 
         let isHorizontal: Bool
         switch edge {
@@ -471,7 +476,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // far side, while still following the finger as far as it can.
         currentTranslation = fittedTranslation(dx: dx, dy: dy,
                                                scale: currentScale,
-                                               anchorX: anchorX, anchorY: point.y,
+                                               anchorX: anchorX, anchorY: reportedPoint.y,
                                                width: width, height: height)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             // Signed by the swipe direction so pulling back toward the edge
@@ -489,8 +494,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
     }
 
-    /// Translation that keeps the transformed screen (pivot at `anchorX`,
-    /// `anchorY`, scaled by `scale`) inside the display with a small margin.
+    /// Horizontal translation that keeps the scaled screen inside the display
+    /// with a small margin. Vertical following comes from the mirrored pinch
+    /// centroid, so the translation stays purely horizontal to avoid opposing
+    /// the centroid's vertical motion.
     private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
                                    anchorX: CGFloat, anchorY: CGFloat,
                                    width: CGFloat, height: CGFloat) -> CGPoint {
@@ -498,11 +505,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
-        let marginY = height * 0.015
-        let minY = marginY - anchorY * (1 - scale)
-        let maxY = (height - anchorY) * (1 - scale) - marginY
-        let y = minY <= maxY ? min(max(dy, minY), maxY) : (minY + maxY) / 2
-        return CGPoint(x: x, y: y)
+        return CGPoint(x: x, y: 0)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -513,56 +516,40 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             latestPoint = point
         }
         if hasBegun, state == .began || state == .changed {
-            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭会按
-            // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
-            // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
-            if let window {
-                // Any outward swipe finishes the dismissal, not only one past
-                // the system's deep threshold: once the finger has moved past
-                // a small slop, hand the native interaction a fitted commit
-                // state with enough translation progress that its release
-                // check finishes the zoom instead of bouncing back. Pulling
-                // back to near the starting edge leaves the natural values
-                // near 1 and lets the system restore full screen.
+            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭的完成判定
+            // 绑在捏合中心点离开起点的位移上（3.8.88.12 能收起就是因为松手把
+            // 中心点移到了手指处，而后续版本把中心点固定在边缘，所以无论怎么
+            // 改 scale / translation 都回弹）。松手时把中心点推进到屏幕中部，
+            // 同时按新支点重算位移，让缩放后的界面仍钉在原来的屏幕范围内——
+            // 视觉位置完全不变，但系统能读到已经越过完成阈值的中心点位移。
+            if let window, let edge = startEdge {
                 let width = max(window.bounds.width, 320)
                 let height = max(window.bounds.height, 320)
                 let travel = abs(latestPoint.x - startPoint.x)
                 let commitTravel = max(8, width * 0.02)
+                let outward: CGFloat = edge == .left ? 1 : -1
+                let baseAnchorX = anchorX(for: edge, width: width)
                 if travel >= commitTravel {
-                    // The native gesture reads translation for dismissal
-                    // progress. With the pivot on the leading edge, a scale of
-                    // 0.55 leaves room for 0.42 screen-widths of translation
-                    // while keeping the whole screen inside the display.
-                    let commitScale: CGFloat = 0.55
-                    if currentScale > commitScale {
-                        let edge = startEdge ?? .left
-                        let anchorX = anchorX(for: edge, width: width)
-                        let outward: CGFloat = edge == .left ? 1 : -1
-                        currentScale = commitScale
-                        currentTranslation = fittedTranslation(
-                            dx: outward * width * 0.42,
-                            dy: latestPoint.y - startPoint.y,
-                            scale: commitScale,
-                            anchorX: anchorX,
-                            anchorY: latestPoint.y,
-                            width: width,
-                            height: height
-                        )
-                    }
+                    let releaseAnchorX = baseAnchorX + outward * width * 0.5
+                    currentTranslation = fittedTranslation(
+                        dx: outward * width,
+                        dy: 0,
+                        scale: currentScale,
+                        anchorX: releaseAnchorX,
+                        anchorY: reportedPoint.y,
+                        width: width,
+                        height: height
+                    )
+                    reportedPoint = CGPoint(x: releaseAnchorX, y: reportedPoint.y)
                     currentVelocity = min(currentVelocity, -8.0)
-                    // Deliver one changed update with the commit values while
-                    // the state is still `.changed`, then end normally.
+                    // Deliver one changed update with the displaced centroid
+                    // while the state is still `.changed`, then end normally.
                     for pair in systemTargets {
                         (pair.target as? NSObject)?.perform(pair.action, with: self)
                     }
+                } else {
+                    reportedPoint = CGPoint(x: baseAnchorX, y: reportedPoint.y)
                 }
-            }
-            // Keep the release pivot on the same opposite-side anchor used
-            // during the drag: jumping it to the finger at release nudged the
-            // geometry right as the system judged whether to finish.
-            if let window, let edge = startEdge {
-                let width = max(window.bounds.width, 320)
-                reportedPoint = CGPoint(x: anchorX(for: edge, width: width), y: latestPoint.y)
             } else {
                 reportedPoint = latestPoint
             }

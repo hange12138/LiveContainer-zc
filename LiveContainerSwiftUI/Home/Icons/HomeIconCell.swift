@@ -115,6 +115,11 @@ struct HomeIconCell: View {
             }
         }
         .buttonStyle(HomeIconButtonStyle())
+        // Give dock icons the same top-aligned cell bounds as page icons:
+        // the context menu lifts the whole cell snapshot, so the empty space
+        // where a label would sit keeps the icon itself in its dock slot
+        // instead of being pushed upward above the finger.
+        .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
         .contentShape(.contextMenuPreview, previewShape)
@@ -202,7 +207,7 @@ struct HomeIconCell: View {
     /// The icon's center in this view, which it grows and shrinks and
     /// jiggles around.
     private var iconAnchor: UnitPoint {
-        showsLabel ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight) : .center
+        UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight)
     }
 
     /// How big the icon shows while a dragged icon hovers over it to go in: a
@@ -238,7 +243,7 @@ struct HomeIconCell: View {
 
     /// Where the icon's left edge is in this view.
     private var iconLeft: Double {
-        showsLabel ? (metrics.cellWidth - metrics.iconSize) / 2 : 0
+        (metrics.cellWidth - metrics.iconSize) / 2
     }
 
     /// A number that stays the same for this icon, so it always jiggles its
