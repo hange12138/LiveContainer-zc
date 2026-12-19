@@ -443,8 +443,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // drift (about a quarter more than the finger travel) for the whole
         // swipe. A finger-distance ease or larger span made the drift and
         // pivot accelerate halfway through, which read as running away.
-        let shrinkPerWidth: CGFloat = 0.42
-        currentScale = max(0.25, 1 - travel / width * shrinkPerWidth)
+        let shrinkPerWidth: CGFloat = 0.9
+        currentScale = max(0.22, 1 - travel / width * shrinkPerWidth)
         // Keep the anchor on the opposite side while the shrink follows the
         // finger vertically, so the screen travels toward the swipe direction.
         let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
@@ -476,12 +476,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // Whether the release finishes is judged by how far the finger
                 // travelled, since the eased shrink is deliberately slower.
                 let width = max(window.bounds.width, 320)
-                let progress = abs(latestPoint.x - startPoint.x) / (width * spanFraction)
+                let travel = abs(latestPoint.x - startPoint.x)
+                let progress = travel / (width * spanFraction)
                 if progress >= 0.26 {
-                    let minimumVelocity: CGFloat = progress >= 0.42 ? 4.6 : 3.2
+                    let minimumVelocity: CGFloat = progress >= 0.42 ? 5.4 : 3.8
                     if currentVelocity > -minimumVelocity {
                         currentVelocity = -minimumVelocity
                     }
+                }
+                // Dragged at least a third of the screen: the system must
+                // dismiss, never bounce back to full screen. Make sure the
+                // scale and closing velocity are past its commit threshold;
+                // at 1/3 the natural scale is already ~0.70, so this is only
+                // a hair lower and adds no visible pop.
+                if travel >= width / 3 {
+                    currentScale = min(currentScale, 0.68)
+                    currentVelocity = min(currentVelocity, -5.4)
                 }
             }
             // On release the completion animation starts from where the finger

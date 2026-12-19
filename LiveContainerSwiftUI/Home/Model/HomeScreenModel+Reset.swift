@@ -14,7 +14,16 @@ extension HomeScreenModel {
         if isEditing {
             endEditing()
         }
-        let fresh = HomeLayout.firstLaunch(apps: sharedModel.apps, customOrder: [])
+        var fresh = HomeLayout.firstLaunch(apps: sharedModel.apps, customOrder: [])
+        // Reconcile puts the system icons back — Settings and Sources — in
+        // the dock, the way a first launch does; firstLaunch alone only lays
+        // out the apps, which made Sources vanish on reset.
+        var seen = Set<String>()
+        let keys = sharedModel.apps.compactMap { app -> String? in
+            guard let key = app.homeKey, seen.insert(key).inserted else { return nil }
+            return key
+        }
+        fresh.reconcile(withAppKeys: keys)
         // The folders go, so an open one's state goes too, as Settings may
         // have been opened from one.
         openFolderID = nil
