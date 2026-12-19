@@ -21,11 +21,11 @@ struct HomeIconPreviewShape: Shape {
         var path = Path(roundedRect: icon, cornerRadius: cornerRadius)
         if badgeCount > 0 {
             let size = HomeSourcesCountBadge.badgeSize(count: badgeCount, iconSize: iconSize)
-            // The badge sits flush in the icon's top-trailing corner, inside
-            // the icon's bounds; the union shape fills the rounded corner it
-            // covers so the long-press preview keeps it whole.
-            let badge = CGRect(x: icon.maxX - size.width,
-                               y: icon.minY,
+            let outset = iconSize * HomeSourcesCountBadge.outsetFraction
+            // Match the badge's outward top-trailing placement and union it
+            // with the icon so the long-press preview keeps the whole badge.
+            let badge = CGRect(x: icon.maxX + outset - size.width,
+                               y: icon.minY - outset,
                                width: size.width, height: size.height)
             path.addRoundedRect(in: badge, cornerSize: CGSize(width: size.height / 2,
                                                               height: size.height / 2))

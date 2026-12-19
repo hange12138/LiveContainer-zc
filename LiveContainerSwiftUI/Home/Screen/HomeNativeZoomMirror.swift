@@ -400,12 +400,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
-        // Do NOT feed the finger's horizontal travel as a translation: the
-        // native dismiss interaction already moves the view from the scale
-        // around reportedPoint, so passing translation too made the screen
-        // move by BOTH the pivot shrink and the finger travel — it raced off
-        // toward the far side around the middle of the swipe.
-        currentTranslation = .zero
+        // The native dismiss interaction uses this translation to make the
+        // view follow the finger; without it the screen only shrank around
+        // itself and stopped following the hand. What made it race away was
+        // an equally large pivot shrink on top of this travel, so the shrink
+        // below is kept small and constant.
+        currentTranslation = CGPoint(x: dx, y: dy)
         switch edge {
         case .right:
             guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
@@ -438,21 +438,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         let travel = abs(dx)
         let width = max(window.bounds.width, 320)
-        // With translation at zero, the leading screen edge moves by
-        // anchorFraction * width * (1 - scale). Setting the shrink to
-        // travel / (width * anchorFraction) makes that edge move exactly with
-        // the finger at every point of the swipe: no easing surge and no
-        // running ahead. A full shrink is reached after sweeping the anchor
-        // span, while release thresholds still use the finger's old span.
-        let anchorSpan = width * anchorFraction
-        currentScale = max(0.02, 1 - travel / anchorSpan)
+        // Constant, modest shrink: the screen follows the finger through the
+        // translation, and the pivot adds a steady fraction of opposite-side
+        // drift (about a quarter more than the finger travel) for the whole
+        // swipe. A finger-distance ease or larger span made the drift and
+        // pivot accelerate halfway through, which read as running away.
+        let shrinkPerWidth: CGFloat = 0.42
+        currentScale = max(0.25, 1 - travel / width * shrinkPerWidth)
         // Keep the anchor on the opposite side while the shrink follows the
         // finger vertically, so the screen travels toward the swipe direction.
         let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
-            currentVelocity = -(speed / anchorSpan)
+            currentVelocity = -(speed / width) * shrinkPerWidth
         }
         if !hasBegun {
             hasBegun = true
