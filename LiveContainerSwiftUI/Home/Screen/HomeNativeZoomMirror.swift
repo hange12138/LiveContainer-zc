@@ -612,7 +612,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// finger vertically while horizontal movement stayed correct.
     private func translation(in view: UIView?) -> CGPoint {
         guard let window, let view, view !== window else { return currentTranslation }
-        let origin = window.convert(.zero, to: view)
+        let origin = window.convert(CGPoint.zero, to: view)
         let moved = window.convert(currentTranslation, to: view)
         return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
     }
