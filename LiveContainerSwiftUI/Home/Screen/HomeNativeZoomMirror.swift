@@ -82,6 +82,7 @@ final class HomeNativeZoomMirror {
         for pair in pairs {
             gesture.addTarget(pair.target, action: pair.action)
         }
+        gesture.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
         window.addGestureRecognizer(gesture)
         driver = gesture
         installedWindow = window
@@ -310,6 +311,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
     private var currentTranslation: CGPoint = .zero
+    /// The native pinch-dismiss targets, also called directly with one last
+    /// changed update when a short swipe is released so their cached progress
+    /// sees the commit values before the ended event.
+    var systemTargets: [(target: AnyObject, action: Selector)] = []
 
     private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 
@@ -517,6 +522,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 if travel >= commitTravel {
                     currentScale = min(currentScale, 0.32)
                     currentVelocity = min(currentVelocity, -8.0)
+                    // The native interaction tracks progress from the events
+                    // it receives while the gesture is changing; values only
+                    // changed right before `.ended` were ignored and short
+                    // swipes still bounced. Deliver one changed update with
+                    // the forced commit values first, then end.
+                    for pair in systemTargets {
+                        (pair.target as? NSObject)?.perform(pair.action, with: self)
+                    }
                 }
             }
             // Keep the release pivot on the same opposite-side anchor used

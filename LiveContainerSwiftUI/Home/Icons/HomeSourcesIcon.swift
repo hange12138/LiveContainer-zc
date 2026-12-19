@@ -92,14 +92,18 @@ struct HomeSourcesCountBadge: View {
             .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule(style: .continuous))
             .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
             .shadow(color: Color.black.opacity(0.18), radius: 1.2, y: 0.6)
-            .offset(x: iconSize * HomeSourcesCountBadge.outsetFraction,
-                    y: -iconSize * HomeSourcesCountBadge.outsetFraction)
+            .offset(x: HomeSourcesCountBadge.outset(iconSize: iconSize),
+                    y: -HomeSourcesCountBadge.outset(iconSize: iconSize))
             .accessibilityLabel("lc.sources.segment.updatesWithCount".localizeWithFormat(Int64(count)))
     }
 
-    /// How far outside the icon's top-trailing corner the badge sits, as
-    /// before the size change.
-    static let outsetFraction = 0.10
+    /// Outset matching the edit-mode minus badge's top-left placement,
+    /// mirrored to the top-trailing corner. The badge center sits the same
+    /// inset inside the icon corner, so its top/right overhang matches the
+    /// 22pt minus circle.
+    static func outset(iconSize: Double) -> Double {
+        diameter(iconSize: iconSize) / 2 - HomeDesign.minusBadgeInset
+    }
 }
 
 /// The iOS 27 App Store (Sources) icon, bundled as real artwork in light and

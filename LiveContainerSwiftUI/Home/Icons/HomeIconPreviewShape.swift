@@ -21,8 +21,8 @@ struct HomeIconPreviewShape: Shape {
         var path = Path(roundedRect: icon, cornerRadius: cornerRadius)
         if badgeCount > 0 {
             let size = HomeSourcesCountBadge.badgeSize(count: badgeCount, iconSize: iconSize)
-            let outset = iconSize * HomeSourcesCountBadge.outsetFraction
-            // Match the badge's outward top-trailing placement and union it
+            let outset = HomeSourcesCountBadge.outset(iconSize: iconSize)
+            // Match the badge's mirrored top-trailing placement and union it
             // with the icon so the long-press preview keeps the whole badge.
             let badge = CGRect(x: icon.maxX + outset - size.width,
                                y: icon.minY - outset,

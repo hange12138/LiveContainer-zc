@@ -129,6 +129,8 @@ struct HomeIconCell: View {
             menuItems: {
                 if !model.isEditing || model.isMenuDragging {
                     HomeIconMenu(item: item, app: app, isRecent: isRecent)
+                        .environment(model)
+                        .environment(\.prefersDarkAppIcons, darkModeIcon)
                 }
             },
             preview: {
@@ -137,6 +139,8 @@ struct HomeIconCell: View {
                 // geometry as a page icon so it lifts from the dock in place.
                 HomeIconContent(item: item, app: app, metrics: metrics,
                                 showsLabel: false, darkModeIcon: darkModeIcon)
+                    .environment(model)
+                    .environment(\.prefersDarkAppIcons, darkModeIcon)
                     .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
             }
         ))
