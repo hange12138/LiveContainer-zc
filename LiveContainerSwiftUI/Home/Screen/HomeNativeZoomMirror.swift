@@ -531,16 +531,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 if travel >= commitTravel {
                     // The native gesture reads translation for dismissal
                     // progress. With the pivot on the leading edge, a scale of
-                    // 0.64 leaves room for 0.34 screen-widths of translation
+                    // 0.55 leaves room for 0.42 screen-widths of translation
                     // while keeping the whole screen inside the display.
-                    let commitScale: CGFloat = 0.64
+                    let commitScale: CGFloat = 0.55
                     if currentScale > commitScale {
                         let edge = startEdge ?? .left
                         let anchorX = anchorX(for: edge, width: width)
                         let outward: CGFloat = edge == .left ? 1 : -1
                         currentScale = commitScale
                         currentTranslation = fittedTranslation(
-                            dx: outward * width * 0.34,
+                            dx: outward * width * 0.42,
                             dy: latestPoint.y - startPoint.y,
                             scale: commitScale,
                             anchorX: anchorX,
