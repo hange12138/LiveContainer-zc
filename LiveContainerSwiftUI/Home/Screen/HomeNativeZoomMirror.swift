@@ -86,6 +86,7 @@ final class HomeNativeZoomMirror {
             gesture.addTarget(pair.target, action: pair.action)
         }
         gesture.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
+        gesture.presentedController = presentedController
         if HomeEdgeDebug.isEnabled {
             for pair in pairs { HomeEdgeDebug.hookDismiss(target: pair.target, action: pair.action) }
         }
@@ -328,6 +329,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// changed update when a short swipe is released so their cached progress
     /// sees the commit values before the ended event.
     var systemTargets: [(target: AnyObject, action: Selector)] = []
+    /// The screen the native zoom transition is presenting, used only by the
+    /// diagnostic fallback dismiss.
+    weak var presentedController: UIViewController?
 
     private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 

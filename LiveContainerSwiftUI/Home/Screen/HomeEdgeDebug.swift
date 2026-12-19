@@ -59,7 +59,7 @@ final class HomeEdgeDebug {
     }
 
     /// 每帧都会调用，内部节流，避免手势期间掉帧。
-    func record(gesture: UIGestureRecognizer, target: AnyObject) {
+    func record(gesture: UIPinchGestureRecognizer, target: AnyObject) {
         guard Self.isEnabled else { return }
         let now = CACurrentMediaTime()
         guard now - lastFlush >= 0.04 else { return }
@@ -112,7 +112,7 @@ final class HomeEdgeDebug {
     }
 
     /// 系统私有手势可能对 y 做了翻转，这里读它真实的 `_transform`。
-    private func isMirrored(_ gesture: UIGestureRecognizer) -> Bool {
+    private func isMirrored(_ gesture: UIPinchGestureRecognizer) -> Bool {
         let selector = NSSelectorFromString("_transform")
         guard gesture.responds(to: selector),
               let boxed = gesture.perform(selector)?.takeUnretainedValue(),
@@ -137,7 +137,7 @@ final class HomeEdgeDebug {
             var count: UInt32 = 0
             guard let list = class_copyIvarList(cls, &count) else { continue }
             for index in 0..<Int(count) {
-                guard let ivar = list[index] else { continue }
+                let ivar = list[index]
                 guard let namePtr = ivar_getName(ivar), let typePtr = ivar_getTypeEncoding(ivar) else { continue }
                 let name = String(cString: namePtr)
                 let type = String(cString: typePtr)
@@ -187,9 +187,9 @@ final class HomeEdgeDebug {
         guard let method = class_getInstanceMethod(cls, action) else { return }
         hookedKeys.insert(key)
 
-        typealias Hook = @convention(c) (AnyObject, Selector, UIGestureRecognizer) -> Void
+        typealias Hook = @convention(c) (AnyObject, Selector, UIPinchGestureRecognizer) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Hook.self)
-        let block: @convention(block) (AnyObject, UIGestureRecognizer) -> Void = { object, gesture in
+        let block: @convention(block) (AnyObject, UIPinchGestureRecognizer) -> Void = { object, gesture in
             MainActor.assumeIsolated {
                 HomeEdgeDebug.shared.record(gesture: gesture, target: object)
             }
