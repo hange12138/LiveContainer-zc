@@ -297,10 +297,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
     /// little too while the near side leads.
     private var reportedPoint: CGPoint = .zero
-    /// Back to the original 0.48-screen shrink travel: 0.68 was so slow the
-    /// window shrank away before the finger had travelled. The opposite-side
-    /// anchor below keeps the shrink drifting in the swipe direction.
-    private let spanFraction: CGFloat = 0.48
     /// Pivot the shrink on the side the swipe is heading towards. 0.78 pinned
     /// too much of the screen to the far edge and threw it across; 0.62 keeps
     /// that side shrinking a little slower than the leading edge without
@@ -466,7 +462,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                                                anchorX: anchorX, anchorY: point.y,
                                                width: width, height: height)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
-            let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
+            // Signed by the swipe direction so pulling back toward the edge
+            // reports opening velocity and can cancel the dismissal.
+            let deltaX = last.point.x - first.point.x
+            let outward = edge == .left ? deltaX : -deltaX
+            let speed = outward / (last.time - first.time)
             currentVelocity = -(speed / width) * shrinkPerWidth
         }
         if !hasBegun {
@@ -505,25 +505,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
             // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
             if let window {
-                // Whether the release finishes is judged by how far the finger
-                // travelled, since the eased shrink is deliberately slower.
+                // Any outward swipe finishes the dismissal, not only one past
+                // the system's deep-scale threshold: once the finger has moved
+                // past a small slop, hand the system a scale and closing
+                // velocity well past its commit point. Pulling back to near
+                // the starting edge leaves the natural scale near 1 and lets
+                // the system restore the full-screen page.
                 let width = max(window.bounds.width, 320)
                 let travel = abs(latestPoint.x - startPoint.x)
-                let progress = travel / (width * spanFraction)
-                if progress >= 0.26 {
-                    let minimumVelocity: CGFloat = progress >= 0.42 ? 5.4 : 3.8
-                    if currentVelocity > -minimumVelocity {
-                        currentVelocity = -minimumVelocity
-                    }
-                }
-                // Dragged at least a third of the screen: the system must
-                // dismiss, never bounce back to full screen. Make sure the
-                // scale and closing velocity are past its commit threshold;
-                // at 1/3 the natural scale is already ~0.70, so this is only
-                // a hair lower and adds no visible pop.
-                if travel >= width / 3 {
-                    currentScale = min(currentScale, 0.68)
-                    currentVelocity = min(currentVelocity, -5.4)
+                let commitTravel = max(8, width * 0.02)
+                if travel >= commitTravel {
+                    currentScale = min(currentScale, 0.32)
+                    currentVelocity = min(currentVelocity, -8.0)
                 }
             }
             // Keep the release pivot on the same opposite-side anchor used

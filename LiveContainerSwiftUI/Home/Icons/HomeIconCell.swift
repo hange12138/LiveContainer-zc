@@ -38,11 +38,6 @@ struct HomeIconCell: View {
     /// iPad dock that holds more than fit across it. Its minus badge shrinks
     /// with it, as SpringBoard scales an icon's close box with its content.
     var contentScale = 1.0
-    /// Reserve the empty label area under the icon even when the name is
-    /// hidden, as dock icons do. The taller bounds keep the system's
-    /// context-menu preview anchored like a page icon's instead of lifting
-    /// the bare icon upward out of the dock.
-    var reservesLabelSpace = false
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
@@ -122,9 +117,6 @@ struct HomeIconCell: View {
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
-        .frame(width: metrics.iconSize,
-               height: reservesLabelSpace ? metrics.cellHeight : metrics.iconSize,
-               alignment: .top)
         .contentShape(.contextMenuPreview, previewShape)
         // Keep the same views attached in and out of edit mode. Switching
         // between `content.contextMenu { ... }` and plain `content` made
@@ -132,11 +124,22 @@ struct HomeIconCell: View {
         // the folder glass and flashed its edges. The menu items simply go
         // empty during edit mode; the icon's drag gesture still wins the
         // first move.
-        .contextMenu {
-            if !model.isEditing || model.isMenuDragging {
-                HomeIconMenu(item: item, app: app, isRecent: isRecent)
+        .modifier(HomeIconContextMenu(
+            usesCustomPreview: !showsLabel,
+            menuItems: {
+                if !model.isEditing || model.isMenuDragging {
+                    HomeIconMenu(item: item, app: app, isRecent: isRecent)
+                }
+            },
+            preview: {
+                // Dock icons have no label, so their cell is only icon-size;
+                // give the custom preview the same cell-sized, top-aligned
+                // geometry as a page icon so it lifts from the dock in place.
+                HomeIconContent(item: item, app: app, metrics: metrics,
+                                showsLabel: false, darkModeIcon: darkModeIcon)
+                    .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
             }
-        }
+        ))
         // Lets the icon be dragged out of its menu, which starts edit mode.
         // UIKit draws nothing under the finger: the Home Screen's own lifted
         // icon follows it, through HomeIconDropDelegate. Whether a recent app
@@ -208,9 +211,7 @@ struct HomeIconCell: View {
     /// The icon's center in this view, which it grows and shrinks and
     /// jiggles around.
     private var iconAnchor: UnitPoint {
-        showsLabel || reservesLabelSpace
-            ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight)
-            : .center
+        showsLabel ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight) : .center
     }
 
     /// How big the icon shows while a dragged icon hovers over it to go in: a
@@ -412,5 +413,34 @@ struct HomeIconUpdateProgress: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
+    }
+}
+
+/// The icon's context menu. Dock icons use a custom preview so the icon
+/// lifts from its dock slot without the bare icon being shifted upward.
+private struct HomeIconContextMenu<MenuContent: View, PreviewContent: View>: ViewModifier {
+    let usesCustomPreview: Bool
+    let menuContent: MenuContent
+    let previewContent: PreviewContent
+
+    init(usesCustomPreview: Bool,
+         @ViewBuilder menuItems: () -> MenuContent,
+         @ViewBuilder preview: () -> PreviewContent) {
+        self.usesCustomPreview = usesCustomPreview
+        self.menuContent = menuItems()
+        self.previewContent = preview()
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if usesCustomPreview {
+            if #available(iOS 16.0, *) {
+                content.contextMenu(menuItems: { menuContent }, preview: { previewContent })
+            } else {
+                content.contextMenu(menuItems: { menuContent })
+            }
+        } else {
+            content.contextMenu(menuItems: { menuContent })
+        }
     }
 }

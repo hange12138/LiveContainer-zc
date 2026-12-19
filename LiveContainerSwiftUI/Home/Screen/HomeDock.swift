@@ -41,7 +41,6 @@ struct HomeDock: View {
     private func phoneDock(_ contents: HomeDockContents) -> some View {
         let glass = metrics.dockGlass(contents)
         let iconMetrics = metrics.dockIconMetrics(contents)
-        let labelInset = (iconMetrics.cellHeight - iconMetrics.iconSize) / 2
 
         return ZStack(alignment: .topLeading) {
             Group {
@@ -67,9 +66,8 @@ struct HomeDock: View {
             .accessibilityHidden(true)
 
             ForEach(model.dockPlacements) { placement in
-                let center = phoneCenter(of: placement.slot, contents: contents)
                 cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
-                    .position(x: center.x, y: center.y + labelInset)
+                    .position(phoneCenter(of: placement.slot, contents: contents))
             }
         }
     }
@@ -95,7 +93,6 @@ struct HomeDock: View {
     /// When it can't take what's held over it, it bounces.
     private func padDock(_ dock: HomePadDock, contents: HomeDockContents) -> some View {
         let iconMetrics = metrics.dockIconMetrics(contents)
-        let labelInset = (iconMetrics.cellHeight - iconMetrics.iconSize) / 2
         let contentScale = dock.iconSize / max(metrics.iconSize, 1)
         let recents = model.dockRecents
         let center = UnitPoint(
@@ -129,7 +126,7 @@ struct HomeDock: View {
                 ForEach(model.dockPlacements) { placement in
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
                         .padDockReflowing { icon in
-                            icon.position(place(at: placement.slot.dockIndex, in: dock, labelInset: labelInset))
+                            icon.position(place(at: placement.slot.dockIndex, in: dock))
                         }
                 }
             }
@@ -139,7 +136,7 @@ struct HomeDock: View {
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                         .padDockReflowing { icon in
-                            icon.position(place(at: index, in: dock, labelInset: labelInset))
+                            icon.position(place(at: index, in: dock))
                         }
                 }
             }
@@ -161,9 +158,8 @@ struct HomeDock: View {
 
     /// The center of the icon at `index` in a row of the dock's icons, from
     /// where the row starts.
-    private func place(at index: Int, in dock: HomePadDock, labelInset: Double) -> CGPoint {
-        CGPoint(x: Double(index) * (dock.iconSize + dock.spacing) + dock.iconSize / 2,
-                y: dock.iconSize / 2 + labelInset)
+    private func place(at index: Int, in dock: HomePadDock) -> CGPoint {
+        CGPoint(x: Double(index) * (dock.iconSize + dock.spacing) + dock.iconSize / 2, y: dock.iconSize / 2)
     }
 
     // MARK: Icons
@@ -179,8 +175,7 @@ struct HomeDock: View {
             darkModeIcon: darkModeIcon,
             zoomNamespace: zoomNamespace,
             isRecent: isRecent,
-            contentScale: contentScale,
-            reservesLabelSpace: true
+            contentScale: contentScale
         )
     }
 
