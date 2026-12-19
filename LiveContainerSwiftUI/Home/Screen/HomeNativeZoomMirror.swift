@@ -103,7 +103,7 @@ final class HomeNativeZoomMirror {
         leftPanSuppression.forEach { $0.cancel() }
         leftPanSuppression.removeAll()
         if let driver {
-            driver.releaseSystemPinchIfNeeded()
+            driver.stopRampOnTeardown()
             (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
         }
         driver = nil
@@ -325,6 +325,24 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// sees the commit values before the ended event.
     var systemTargets: [(target: AnyObject, action: Selector)] = []
 
+    // 松手提交用的多帧收尾。真机实测：19 版里自然拖到 scale<0.5 的松手全部
+    // 收起，0.56 的全部回弹；20 版在松手那一瞬把 scale 直接改成 0.30 再结束，
+    // 系统仍然回弹 —— 说明它跟的是逐个 changed 事件累积/平滑出来的进度，单帧
+    // 跳变不算数。所以这里用 12 帧把 scale 从松手值连续压到 0.30（每帧都按
+    // `.changed` 把更新送给系统，和手指仍在拖时完全同一条通路），走完再结束。
+    private var isRamping = false
+    private var rampTimer: Timer?
+    private var rampStartScale: CGFloat = 1
+    private var rampSteps = 12
+    private var rampStep = 0
+    private var rampAnchorX: CGFloat = 0
+    private var rampAnchorY: CGFloat = 0
+    private var rampDy: CGFloat = 0
+    private var rampOutward: CGFloat = 1
+    private var rampWidth: CGFloat = 0
+    private var rampHeight: CGFloat = 0
+    private var rampFinalState: UIGestureRecognizer.State = .ended
+
     private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 
     private func clearTracking() {
@@ -352,6 +370,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if isRamping { finishRampNow() }
         // 真正的双指捏合必须交给系统自己的捏合识别器：只要已经跟踪了一根手指，
         // 或同时落下的手指不止一根，就立刻放弃跟踪，绝不和原生双指捏合同时去驱动
         // handlePinch:，否则会抢走系统捏合、导致界面不跟手甚至跳向错误位置。
@@ -564,32 +583,28 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let travel = abs(latestPoint.x - startPoint.x)
             let commitTravel = max(10, width * 0.03)
             if travel >= commitTravel {
-                // Measured on device: the native pinch-dismiss decides
-                // completion by the final scale. Released at 0.566 / 0.563 it
-                // bounced back to full screen; released at 0.447 / 0.407 /
-                // 0.353 it zoomed home. So the commit threshold sits near 0.5
-                // (= dragging half the screen width). 松手时把 scale 压到
-                // 0.30 并保持中心点与拟合位移不变，卡片视觉位置不会跳，
-                // 系统按低 scale 判定完成，走它自己的 zoom 回图标动画。
-                let anchorX = dragAnchorX(for: edge, width: width)
-                let outward: CGFloat = edge == .left ? 1 : -1
-                currentScale = min(currentScale, 0.30)
+                // 真机实测的系统行为：松手时 scale 0.566 / 0.563 回弹，0.447 /
+                // 0.407 / 0.353 收起；而 20 版松手瞬间单帧改成 0.30 也回弹，
+                // 说明系统是在连续的 changed 事件里累积/平滑进度的。这里用
+                // 12 帧把 scale 压到 0.30，每一帧都走和拖动时同一条
+                // `.changed` 派发通路，走完再发最终状态，让系统按低 scale
+                // 判定完成并播它自己的 zoom 回图标动画。
                 currentVelocity = min(currentVelocity, -8.0)
-                currentTranslation = fittedTranslation(
-                    dx: outward * width,
-                    dy: latestPoint.y - startPoint.y,
-                    scale: currentScale,
-                    anchorX: anchorX,
-                    anchorY: startPoint.y,
-                    width: width,
-                    height: height
-                )
+                rampStartScale = currentScale
+                rampStep = 0
+                rampSteps = 12
+                rampAnchorX = anchorX
+                rampAnchorY = startPoint.y
+                rampDy = latestPoint.y - startPoint.y
+                rampOutward = outward
+                rampWidth = width
+                rampHeight = height
+                rampFinalState = systemCancelled ? .cancelled : .ended
+                isRamping = true
+                HomeEdgeDebug.shared.setResult("rel ramp")
                 publishDebugState()
-                HomeEdgeDebug.shared.setResult(String(format: "rel commit s%.2f", currentScale))
-                for pair in systemTargets {
-                    (pair.target as? NSObject)?.perform(pair.action, with: self)
-                }
-                state = systemCancelled ? .cancelled : .ended
+                startRampTimer()
+                return
             } else {
                 // 拉回起点附近：交回系统按当前状态回弹成全屏。
                 HomeEdgeDebug.shared.setResult("rel back")
@@ -602,7 +617,63 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         releaseSystemPinchIfNeeded()
     }
 
+    private func startRampTimer() {
+        rampTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.014, repeats: true) { [weak self] _ in
+            self?.rampTick()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        rampTimer = timer
+    }
+
+    private func rampTick() {
+        guard isRamping else {
+            rampTimer?.invalidate(); rampTimer = nil
+            return
+        }
+        rampStep += 1
+        let t = min(1, CGFloat(rampStep) / CGFloat(rampSteps))
+        let target: CGFloat = 0.30
+        currentScale = rampStartScale + (target - rampStartScale) * t
+        if currentScale < target { currentScale = target }
+        currentTranslation = fittedTranslation(
+            dx: rampOutward * rampWidth,
+            dy: rampDy,
+            scale: currentScale,
+            anchorX: rampAnchorX,
+            anchorY: rampAnchorY,
+            width: rampWidth,
+            height: rampHeight
+        )
+        publishDebugState()
+        if state == .possible { state = .began }
+        if state != .changed { state = .changed }
+        for pair in systemTargets {
+            (pair.target as? NSObject)?.perform(pair.action, with: self)
+        }
+        if rampStep >= rampSteps {
+            finishRampNow()
+        }
+    }
+
+    func stopRampOnTeardown() {
+        guard isRamping else { return }
+        finishRampNow()
+    }
+
+    private func finishRampNow() {
+        rampTimer?.invalidate()
+        rampTimer = nil
+        guard isRamping else { return }
+        isRamping = false
+        HomeEdgeDebug.shared.setResult(String(format: "rel done s%.2f", currentScale))
+        state = rampFinalState
+        clearTracking()
+    }
+
     override func reset() {
+        // 收尾的 12 帧里 UIKit 可能因触摸序列结束来 reset：必须保住状态继续发。
+        if isRamping { return }
         super.reset()
         hasBegun = false
         currentScale = 1
@@ -646,7 +717,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override var numberOfTouches: Int {
-        get { trackedTouch != nil ? 2 : 0 }
+        get { (trackedTouch != nil || isRamping) ? 2 : 0 }
     }
 
     override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {

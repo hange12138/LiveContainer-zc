@@ -217,10 +217,14 @@ struct HomeIconCell: View {
     /// its shape to keep its update badge whole.
     private var previewShape: HomeIconPreviewShape {
         let badgeCount = item == .sources ? NCSourceUpdateMonitor.shared.badgeCount : 0
+        // Dock icons use the icon-only shape too. 18 版曾给 Dock 图标把下方
+        // 的空白标签高度也算进预览形状来“抵消防上移”，结果视频实测系统把
+        // 这块竖长区域整个做成一块竖长玻璃托板、图标画在托板顶端，看起来
+        // 比槽位高了一大截（3.8.88.20 录屏 17.3–18.3s）。现在 Dock 单元
+        // 的布局 frame 已用 padding 对齐到槽位，托板只需正好盖住图标本身。
         return HomeIconPreviewShape(iconSize: metrics.iconSize,
                                     cornerRadius: metrics.iconCornerRadius,
-                                    badgeCount: badgeCount,
-                                    includesBelowIconSpace: !showsLabel)
+                                    badgeCount: badgeCount)
     }
 
     private func mergeScale(_ isMergeTarget: Bool) -> Double {

@@ -133,11 +133,8 @@ final class HomeEdgeDebug {
             cursor = class_getSuperclass(current)
         }
 
-        let interesting = ["progress", "dismiss", "percent", "threshold", "scale", "velocity", "complete", "cancel", "finish"]
-        var hits: [String] = []
-        var fallback: [String] = []
+        var entries: [String] = []
         let base = Unmanaged.passUnretained(object).toOpaque()
-
         for cls in classes {
             var count: UInt32 = 0
             guard let list = class_copyIvarList(cls, &count) else { continue }
@@ -148,35 +145,44 @@ final class HomeEdgeDebug {
                 let type = String(cString: typePtr)
                 let pointer = base.advanced(by: ivar_getOffset(ivar))
                 var formatted: String?
-                switch type {
-                case "d":
-                    let value = pointer.assumingMemoryBound(to: Double.self).pointee
-                    if value.isFinite { formatted = String(format: "%@=%.3f", name, value) }
-                case "f":
-                    let value = pointer.assumingMemoryBound(to: Float.self).pointee
-                    if value.isFinite { formatted = String(format: "%@=%.3f", name, Double(value)) }
-                case "q", "i":
-                    let value = pointer.assumingMemoryBound(to: Int.self).pointee
-                    formatted = "\(name)=\(value)"
-                case "B", "c":
-                    let value = pointer.assumingMemoryBound(to: UInt8.self).pointee
-                    formatted = "\(name)=\(value)"
-                default:
-                    formatted = nil
+                if type.hasPrefix("@") {
+                    if let value = object_getIvar(object, ivar) {
+                        formatted = "\(name):\(String(describing: type(of: value)).replacingOccurrences(of: "UIKit.", with: ""))"
+                    } else {
+                        formatted = "\(name)=nil"
+                    }
+                } else {
+                    switch type {
+                    case "d":
+                        let value = pointer.assumingMemoryBound(to: Double.self).pointee
+                        if value.isFinite { formatted = String(format: "%@=%.3f", name, value) }
+                    case "f":
+                        let value = pointer.assumingMemoryBound(to: Float.self).pointee
+                        if value.isFinite { formatted = String(format: "%@=%.3f", name, Double(value)) }
+                    case "q", "i":
+                        let value = pointer.assumingMemoryBound(to: Int.self).pointee
+                        formatted = "\(name)=\(value)"
+                    case "B", "c":
+                        let value = pointer.assumingMemoryBound(to: UInt8.self).pointee
+                        formatted = "\(name)=\(value)"
+                    default:
+                        let raw = pointer.assumingMemoryBound(to: UInt64.self).pointee
+                        formatted = String(format: "%@=0x%llx", name, raw)
+                    }
                 }
-                guard let entry = formatted else { continue }
-                let lower = name.lowercased()
-                if interesting.contains(where: { lower.contains($0) }) {
-                    hits.append(entry)
-                } else if fallback.count < 4 {
-                    fallback.append(entry)
-                }
+                if let entry = formatted { entries.append(entry) }
             }
             free(list)
         }
-
-        let chosen = Array((hits.isEmpty ? fallback : hits).prefix(6))
-        return chosen.isEmpty ? nil : chosen.joined(separator: " ")
+        if entries.isEmpty {
+            return "none(chain " + classes.map { NSStringFromClass($0) }.joined(separator: ">") + ")"
+        }
+        let joined = entries.prefix(8).joined(separator: " ")
+        // 一行放不下就折成两行。
+        if joined.count <= 78 { return joined }
+        let first = entries.prefix(4).joined(separator: " ")
+        let rest = entries.dropFirst(4).prefix(4).joined(separator: " ")
+        return first + "\n   " + rest
     }
 
     // MARK: - 系统私有实现挂钩
@@ -195,10 +201,11 @@ final class HomeEdgeDebug {
         typealias Hook = @convention(c) (AnyObject, Selector, UIGestureRecognizer) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Hook.self)
         let block: @convention(block) (AnyObject, UIGestureRecognizer) -> Void = { object, gesture in
+            original(object, action, gesture)
+            // 先让系统自己处理完，再读它处理之后的内部状态与我们的入参。
             MainActor.assumeIsolated {
                 HomeEdgeDebug.shared.record(gesture: gesture, target: object)
             }
-            original(object, action, gesture)
         }
         method_setImplementation(method, imp_implementationWithBlock(block))
     }
