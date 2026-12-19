@@ -77,6 +77,7 @@ final class HomeNativeZoomMirror {
         gesture.delaysTouchesBegan = false
         gesture.delegate = gestureDelegate
         gesture.driverWindow = window
+        gesture.coordinateView = presentedController?.view ?? window
         gesture.systemPinch = source
         nativePinch = source
         for pair in pairs {
@@ -298,11 +299,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
     /// little too while the near side leads.
     private var reportedPoint: CGPoint = .zero
-    /// Pivot the shrink on the side the swipe is heading towards. 0.78 pinned
-    /// too much of the screen to the far edge and threw it across; 0.62 keeps
-    /// that side shrinking a little slower than the leading edge without
-    /// swinging the whole screen over.
-    private let anchorFraction: CGFloat = 0.62
+    /// Pivot the shrink on the edge the swipe starts from. With a shrink of
+    /// one screen-width the fitted translation then equals the finger travel
+    /// for the entire swipe, keeping the leading edge under the finger and
+    /// the far edge pinned inside the screen, instead of the translation
+    /// saturating a sixth of the way across.
+    private func anchorX(for edge: Edge, width: CGFloat) -> CGFloat {
+        edge == .left ? 0 : width
+    }
+    /// View whose flipped coordinate space the native zoom interaction reads
+    /// translation in.
+    weak var coordinateView: UIView?
     private var hasLocation = false
     private var startTimestamp: TimeInterval = 0
     private var startEdge: Edge?
@@ -383,7 +390,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         startPoint = point
         startTimestamp = touch.timestamp
         let startWidth = max(window.bounds.width, 320)
-        let anchorX = startEdge == .left ? startWidth * anchorFraction : startWidth * (1 - anchorFraction)
+        let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
@@ -402,7 +409,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let dy = point.y - startPoint.y
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
-        let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
+        let anchorX = anchorX(for: edge, width: width)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
 
         let isHorizontal: Bool
@@ -454,7 +461,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // Constant, modest shrink: the screen follows the finger through the
         // translation, and the pivot adds a steady fraction of opposite-side
         // drift for the whole swipe.
-        let shrinkPerWidth: CGFloat = 0.9
+        let shrinkPerWidth: CGFloat = 1.0
         currentScale = max(0.22, 1 - travel / width * shrinkPerWidth)
         // The system applies the shrink around the pivot and then adds the
         // translation. Left unbounded, translation + pivot push the whole
@@ -511,22 +518,40 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
             if let window {
                 // Any outward swipe finishes the dismissal, not only one past
-                // the system's deep-scale threshold: once the finger has moved
-                // past a small slop, hand the system a scale and closing
-                // velocity well past its commit point. Pulling back to near
-                // the starting edge leaves the natural scale near 1 and lets
-                // the system restore the full-screen page.
+                // the system's deep threshold: once the finger has moved past
+                // a small slop, hand the native interaction a fitted commit
+                // state with enough translation progress that its release
+                // check finishes the zoom instead of bouncing back. Pulling
+                // back to near the starting edge leaves the natural values
+                // near 1 and lets the system restore full screen.
                 let width = max(window.bounds.width, 320)
+                let height = max(window.bounds.height, 320)
                 let travel = abs(latestPoint.x - startPoint.x)
                 let commitTravel = max(8, width * 0.02)
                 if travel >= commitTravel {
-                    currentScale = min(currentScale, 0.32)
+                    // The native gesture reads translation for dismissal
+                    // progress. With the pivot on the leading edge, a scale of
+                    // 0.64 leaves room for 0.34 screen-widths of translation
+                    // while keeping the whole screen inside the display.
+                    let commitScale: CGFloat = 0.64
+                    if currentScale > commitScale {
+                        let edge = startEdge ?? .left
+                        let anchorX = anchorX(for: edge, width: width)
+                        let outward: CGFloat = edge == .left ? 1 : -1
+                        currentScale = commitScale
+                        currentTranslation = fittedTranslation(
+                            dx: outward * width * 0.34,
+                            dy: latestPoint.y - startPoint.y,
+                            scale: commitScale,
+                            anchorX: anchorX,
+                            anchorY: latestPoint.y,
+                            width: width,
+                            height: height
+                        )
+                    }
                     currentVelocity = min(currentVelocity, -8.0)
-                    // The native interaction tracks progress from the events
-                    // it receives while the gesture is changing; values only
-                    // changed right before `.ended` were ignored and short
-                    // swipes still bounced. Deliver one changed update with
-                    // the forced commit values first, then end.
+                    // Deliver one changed update with the commit values while
+                    // the state is still `.changed`, then end normally.
                     for pair in systemTargets {
                         (pair.target as? NSObject)?.perform(pair.action, with: self)
                     }
@@ -537,8 +562,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // geometry right as the system judged whether to finish.
             if let window, let edge = startEdge {
                 let width = max(window.bounds.width, 320)
-                let anchorX = edge == .left ? width * anchorFraction : width * (1 - anchorFraction)
-                reportedPoint = CGPoint(x: anchorX, y: latestPoint.y)
+                reportedPoint = CGPoint(x: anchorX(for: edge, width: width), y: latestPoint.y)
             } else {
                 reportedPoint = latestPoint
             }
@@ -574,12 +598,23 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     // `_UITransformGestureRecognizer` 的 handlePinch: 会读取 translation / rotation
     // 等组合手势属性；补上这些 selector，避免 unrecognized selector 崩溃。
     @objc var translation: CGPoint {
-        get { currentTranslation }
+        get { translation(in: coordinateView) }
         set { currentTranslation = newValue }
     }
 
     @objc func translationInView(_ view: UIView?) -> CGPoint {
-        currentTranslation
+        translation(in: view)
+    }
+
+    /// Reports the translation in the requested view's coordinate space. The
+    /// SwiftUI-hosted Settings/Sources view is vertically flipped, so returning
+    /// the window-space y directly made the zoomed screen move opposite the
+    /// finger vertically while horizontal movement stayed correct.
+    private func translation(in view: UIView?) -> CGPoint {
+        guard let window, let view, view !== window else { return currentTranslation }
+        let origin = window.convert(.zero, to: view)
+        let moved = window.convert(currentTranslation, to: view)
+        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
     }
 
     @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {

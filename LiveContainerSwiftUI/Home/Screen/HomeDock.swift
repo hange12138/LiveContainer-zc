@@ -66,8 +66,15 @@ struct HomeDock: View {
             .accessibilityHidden(true)
 
             ForEach(model.dockPlacements) { placement in
+                let center = phoneCenter(of: placement.slot, contents: contents)
                 cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
-                    .position(phoneCenter(of: placement.slot, contents: contents))
+                    .frame(width: iconMetrics.iconSize, height: iconMetrics.iconSize)
+                    // Place with an offset, not `.position`: `.position` gives
+                    // the cell a screen-sized layout frame, so UIKit anchored
+                    // its context-menu preview near the middle of the display
+                    // instead of over the dock slot.
+                    .offset(x: center.x - iconMetrics.iconSize / 2,
+                            y: center.y - iconMetrics.iconSize / 2)
             }
         }
     }
@@ -125,8 +132,11 @@ struct HomeDock: View {
             row(at: dock.iconsOrigin) {
                 ForEach(model.dockPlacements) { placement in
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
+                        .frame(width: dock.iconSize, height: dock.iconSize)
                         .padDockReflowing { icon in
-                            icon.position(place(at: placement.slot.dockIndex, in: dock))
+                            let center = place(at: placement.slot.dockIndex, in: dock)
+                            icon.offset(x: center.x - dock.iconSize / 2,
+                                        y: center.y - dock.iconSize / 2)
                         }
                 }
             }
@@ -134,9 +144,12 @@ struct HomeDock: View {
             row(at: dock.recentsOrigin) {
                 ForEach(Array(recents.enumerated()), id: \.element) { index, item in
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
+                        .frame(width: dock.iconSize, height: dock.iconSize)
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                         .padDockReflowing { icon in
-                            icon.position(place(at: index, in: dock))
+                            let center = place(at: index, in: dock)
+                            icon.offset(x: center.x - dock.iconSize / 2,
+                                        y: center.y - dock.iconSize / 2)
                         }
                 }
             }
