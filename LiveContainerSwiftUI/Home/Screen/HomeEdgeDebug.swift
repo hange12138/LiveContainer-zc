@@ -56,13 +56,17 @@ final class HomeEdgeDebug {
     func setResult(_ text: String) {
         guard Self.isEnabled else { return }
         resultLine = text
+        refreshResultLine()
     }
 
     /// 每帧都会调用，内部节流，避免手势期间掉帧。
     func record(gesture: UIGestureRecognizer, target: AnyObject) {
         guard Self.isEnabled else { return }
         let now = CACurrentMediaTime()
-        guard now - lastFlush >= 0.04 else { return }
+        // 松手瞬间的 ended/cancelled 更新必须显示出来：之前的 40ms 节流恰好
+        // 把 19 版最关键的收尾那一次读数吃掉了。
+        let isFinal = gesture.state != .changed
+        if !isFinal && now - lastFlush < 0.04 { return }
         lastFlush = now
         ensureVisible()
 
@@ -96,16 +100,6 @@ final class HomeEdgeDebug {
         }
         lines.append(resultLine)
         label.text = lines.joined(separator: "\n")
-    }
-
-    func markNativeClosed() {
-        setResult("res ✅ native closed")
-        refreshResultLine()
-    }
-
-    func markFallback() {
-        setResult("res ⚠️ fallback dismiss")
-        refreshResultLine()
     }
 
     private func refreshResultLine() {

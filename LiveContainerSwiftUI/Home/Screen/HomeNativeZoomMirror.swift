@@ -86,7 +86,6 @@ final class HomeNativeZoomMirror {
             gesture.addTarget(pair.target, action: pair.action)
         }
         gesture.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
-        gesture.presentedController = presentedController
         if HomeEdgeDebug.isEnabled {
             for pair in pairs { HomeEdgeDebug.hookDismiss(target: pair.target, action: pair.action) }
         }
@@ -313,10 +312,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func dragAnchorX(for edge: Edge, width: CGFloat) -> CGFloat {
         edge == .left ? width * 0.25 : width * 0.75
     }
-    /// Pivot at release: moved 0.25 screen-widths inward from the drag anchor.
-    private func releaseAnchorX(for edge: Edge, width: CGFloat) -> CGFloat {
-        edge == .left ? 0 : width
-    }
     private var hasLocation = false
     private var startTimestamp: TimeInterval = 0
     private var startEdge: Edge?
@@ -329,9 +324,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// changed update when a short swipe is released so their cached progress
     /// sees the commit values before the ended event.
     var systemTargets: [(target: AnyObject, action: Selector)] = []
-    /// The screen the native zoom transition is presenting, used only by the
-    /// diagnostic fallback dismiss.
-    weak var presentedController: UIViewController?
 
     private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 
@@ -515,21 +507,19 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
 
-        let scaledHalf = height * scale / 2
-        // Scaled-center with zero translation, then negated by the native zoom.
-        let center0 = anchorY * (1 - scale) + scaledHalf
-        // No inner margin: the only real requirement is that the card stays
-        // wholly on screen, and a margin shrank the usable range to nothing
-        // while the screen is still nearly full size (3.8.88.18 then pinned y
-        // at 0 and the card stopped following the finger at all).
-        let minT = center0 + scaledHalf - height
-        let maxT = center0 - scaledHalf
-        let wanted = -dy
+        // Vertical uses the same sign as the finger: measured on device
+        // (3.8.88.19 readout + card geometry), the native interaction renders
+        // `scale(s) about reportedPoint` then adds translation as-is, +y down
+        // and +x right. 18/19 negated y, which is why the card moved opposite
+        // the finger. Clamp only so the scaled card stays wholly on screen:
+        // top = anchorY*(1-s) + ty >= 0, bottom = top + height*s <= height.
+        let minT = -anchorY * (1 - scale)
+        let maxT = (height - anchorY) * (1 - scale)
         let y: CGFloat
         if minT <= maxT {
-            y = min(max(wanted, minT), maxT)
+            y = min(max(dy, minT), maxT)
         } else {
-            y = wanted * 0.5
+            y = dy
         }
         return CGPoint(x: x, y: y)
     }
@@ -543,85 +533,70 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         )
     }
 
-    /// 用户要的是"滑一点松手就收起"，而系统捏合关闭的完成判定至今没有被
-    /// 摸清（12 版能收、13–18 全回弹）。诊断包先按参数提交一次，若系统在
-    /// 250ms 内没有自己收，就直接对它正在呈现的控制器发起 dismiss —— 走的
-    /// 仍是 zoom 转场，不是自写动画。
-    private func scheduleFallbackDismiss() {
-        guard let target = presentedController else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            if target.presentingViewController != nil || target.view.window != nil {
-                HomeEdgeDebug.shared.markFallback()
-                target.dismiss(animated: true)
-            } else {
-                HomeEdgeDebug.shared.markNativeClosed()
-            }
-        }
-    }
-
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         // A finger we never tracked (e.g. a second finger during an already
         // committed edge swipe) lifting must not finish the gesture.
         guard let touch = touches.first(where: { $0 === trackedTouch }) else { return }
-        if let point = point(of: touch) {
-            latestPoint = point
-        }
-        if hasBegun, state == .began || state == .changed {
-            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭的完成判定
-            // 绑在捏合中心点离开起点的位移上（3.8.88.12 能收起就是因为松手把
-            // 中心点移到了手指处，而后续版本把中心点固定在边缘，所以无论怎么
-            // 改 scale / translation 都回弹）。松手时把中心点推进到屏幕中部，
-            // 同时按新支点重算位移，让缩放后的界面仍钉在原来的屏幕范围内——
-            // 视觉位置完全不变，但系统能读到已经越过完成阈值的中心点位移。
-            if let window, let edge = startEdge {
-                let width = max(window.bounds.width, 320)
-                let height = max(window.bounds.height, 320)
-                let travel = abs(latestPoint.x - startPoint.x)
-                let commitTravel = max(8, width * 0.02)
-                let outward: CGFloat = edge == .left ? 1 : -1
-                let baseAnchorX = dragAnchorX(for: edge, width: width)
-                if travel >= commitTravel {
-                    // The native dismiss interaction judges completion from
-                    // how far the pinch centroid moved on release (3.8.88.12
-                    // finished because its centroid jumped inward to the
-                    // finger, while all fixed-centroid releases bounced).
-                    // Move the centroid 0.25 screen-widths inward and refit
-                    // horizontal translation to the new pivot, which keeps
-                    // the scaled screen pinned at the same in-screen bounds.
-                    let releaseX = releaseAnchorX(for: edge, width: width)
-                    currentTranslation = fittedTranslation(
-                        dx: outward * width,
-                        dy: latestPoint.y - startPoint.y,
-                        scale: currentScale,
-                        anchorX: releaseX,
-                        anchorY: startPoint.y,
-                        width: width,
-                        height: height
-                    )
-                    reportedPoint = CGPoint(x: releaseX, y: startPoint.y)
-                    currentVelocity = min(currentVelocity, -8.0)
-                    // Deliver one changed update with the release centroid
-                    // and values while the state is still `.changed`, then end.
-                    for pair in systemTargets {
-                        (pair.target as? NSObject)?.perform(pair.action, with: self)
-                    }
-                    publishDebugState()
-                    scheduleFallbackDismiss()
-                } else {
-                    reportedPoint = CGPoint(x: baseAnchorX, y: startPoint.y)
-                }
-            } else {
-                reportedPoint = latestPoint
-            }
-            state = .ended
-        }
-        clearTracking()
-        releaseSystemPinchIfNeeded()
+        finishTracking(systemCancelled: false, touch: touch)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        if hasBegun, state == .began || state == .changed {
-            state = .cancelled
+        // On device every edge swipe in 3.8.88.19 ended here instead of in
+        // touchesEnded (the readout showed state 4 with the last move's
+        // values), so the release commit written in touchesEnded never ran in
+        // 14–19. Both endings now share the same commit path.
+        guard trackedTouch != nil else { return }
+        finishTracking(systemCancelled: true, touch: nil)
+    }
+
+    private func finishTracking(systemCancelled: Bool, touch: UITouch?) {
+        if let touch, let point = point(of: touch) {
+            latestPoint = point
+        }
+        guard hasBegun, state == .began || state == .changed else {
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
+        if let window, let edge = startEdge {
+            let width = max(window.bounds.width, 320)
+            let height = max(window.bounds.height, 320)
+            let travel = abs(latestPoint.x - startPoint.x)
+            let commitTravel = max(10, width * 0.03)
+            if travel >= commitTravel {
+                // Measured on device: the native pinch-dismiss decides
+                // completion by the final scale. Released at 0.566 / 0.563 it
+                // bounced back to full screen; released at 0.447 / 0.407 /
+                // 0.353 it zoomed home. So the commit threshold sits near 0.5
+                // (= dragging half the screen width). 松手时把 scale 压到
+                // 0.30 并保持中心点与拟合位移不变，卡片视觉位置不会跳，
+                // 系统按低 scale 判定完成，走它自己的 zoom 回图标动画。
+                let anchorX = dragAnchorX(for: edge, width: width)
+                let outward: CGFloat = edge == .left ? 1 : -1
+                currentScale = min(currentScale, 0.30)
+                currentVelocity = min(currentVelocity, -8.0)
+                currentTranslation = fittedTranslation(
+                    dx: outward * width,
+                    dy: latestPoint.y - startPoint.y,
+                    scale: currentScale,
+                    anchorX: anchorX,
+                    anchorY: startPoint.y,
+                    width: width,
+                    height: height
+                )
+                publishDebugState()
+                HomeEdgeDebug.shared.setResult(String(format: "rel commit s%.2f", currentScale))
+                for pair in systemTargets {
+                    (pair.target as? NSObject)?.perform(pair.action, with: self)
+                }
+                state = systemCancelled ? .cancelled : .ended
+            } else {
+                // 拉回起点附近：交回系统按当前状态回弹成全屏。
+                HomeEdgeDebug.shared.setResult("rel back")
+                state = systemCancelled ? .cancelled : .ended
+            }
+        } else {
+            state = systemCancelled ? .cancelled : .ended
         }
         clearTracking()
         releaseSystemPinchIfNeeded()
