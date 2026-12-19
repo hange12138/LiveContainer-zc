@@ -142,17 +142,17 @@ final class HomeEdgeDebug {
                 let ivar = list[index]
                 guard let namePtr = ivar_getName(ivar), let typePtr = ivar_getTypeEncoding(ivar) else { continue }
                 let name = String(cString: namePtr)
-                let type = String(cString: typePtr)
+                let encoding = String(cString: typePtr)
                 let pointer = base.advanced(by: ivar_getOffset(ivar))
                 var formatted: String?
-                if type.hasPrefix("@") {
+                if encoding.hasPrefix("@") {
                     if let value = object_getIvar(object, ivar) {
                         formatted = "\(name):\(String(describing: type(of: value)).replacingOccurrences(of: "UIKit.", with: ""))"
                     } else {
                         formatted = "\(name)=nil"
                     }
                 } else {
-                    switch type {
+                    switch encoding {
                     case "d":
                         let value = pointer.assumingMemoryBound(to: Double.self).pointee
                         if value.isFinite { formatted = String(format: "%@=%.3f", name, value) }

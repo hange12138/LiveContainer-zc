@@ -589,6 +589,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // 12 帧把 scale 压到 0.30，每一帧都走和拖动时同一条
                 // `.changed` 派发通路，走完再发最终状态，让系统按低 scale
                 // 判定完成并播它自己的 zoom 回图标动画。
+                let anchorX = dragAnchorX(for: edge, width: width)
+                let outward: CGFloat = edge == .left ? 1 : -1
                 currentVelocity = min(currentVelocity, -8.0)
                 rampStartScale = currentScale
                 rampStep = 0
